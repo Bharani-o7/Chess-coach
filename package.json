@@ -1,0 +1,11 @@
+{
+  "name": "chess-coach",
+  "version": "1.0.0",
+  "description": "A chess coach in the browser: best-move hints with explanations, screenshot and live screen reading, checkmate patterns and drills.",
+  "private": true,
+  "scripts": {
+    "start": "npx --yes serve -l 5173 .",
+    "test": "node tests/engine.test.js"
+  },
+  "license": "GPL-2.0-or-later"
+}

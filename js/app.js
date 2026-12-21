@@ -1,0 +1,1019 @@
+{
+// ================= setup =================
+const E = ChessEngine();
+const V = BoardVision(TEMPLATES);
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PIECE_KEY = p => (p >> 3 ? 'b' : 'w') + ' ' + ' PNBRQK'[p & 7];
+const NAMES = E.NAMES;
+
+const LEVELS = [
+  { name: 'Beginner', kind: 'noisy', depth: 1, noise: 220 },
+  { name: 'Casual', kind: 'noisy', depth: 2, noise: 90 },
+  { name: 'Club', kind: 'search', time: 400 },
+  { name: 'Strong', kind: 'search', time: 1500 }
+];
+
+// ================= checkmate library =================
+const PATTERNS = [
+  { id: 'back', line: "Rd8#", steps: ["Slide the rook to the back rank. The pawns on f7, g7 and h7 block the king, so it's mate."], name: 'Back-rank mate', fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1', n: 1,
+    how: 'The king is stuck behind its own pawns. A rook or queen lands on the back rank and there is nowhere to run.',
+    tip: 'Look for a back rank with no escape square. Slide your rook all the way in.' },
+  { id: 'smoth', line: "Nf7#", steps: ["Jump the knight to f7. The rook and pawns box the king in and a knight check can't be blocked."], name: 'Smothered mate', fen: '6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1', n: 1,
+    how: 'The king is boxed in by its own pieces, and a knight gives check. Knights jump, so nothing can block.',
+    tip: 'Find the square where your knight checks a king surrounded by its own army.' },
+  { id: 'phil', line: "Qg8+ Rxg8 Nf7#", steps: ["Check on g8. The king can't take because the knight guards g8, so the rook must.", "Now the rook blocks its own king. Knight to f7 is smothered mate."], name: 'Philidor\u2019s legacy (queen sacrifice)', fen: '5r1k/6pp/7N/8/8/1Q6/8/7K w - - 0 1', n: 2,
+    how: 'Give away your queen next to the king to force the rook to take it. That rook now blocks its own king, and the knight mates.',
+    tip: 'Check with the queen on g8, where only the rook can take. Then the knight finishes.' },
+  { id: 'anast', line: "Qxh7+ Kxh7 Rh5#", steps: ["Sacrifice the queen on h7 with check. The knight covers g8, so the king must take.", "Swing the rook to h5. The knight covers g6 and g8: mate."], name: 'Anastasia\u2019s mate', fen: '5r1k/4Nppp/8/3R3Q/8/8/5PPP/6K1 w - - 0 1', n: 2,
+    how: 'A knight on e7 guards the escape squares while a rook mates on the edge file. A queen sacrifice opens that file.',
+    tip: 'Remove the h7 pawn with check, then swing the rook to the h-file.' },
+  { id: 'arab', line: "Rh7#", steps: ["Put the rook on h7. The knight on f6 protects it and covers g8."], name: 'Arabian mate', fen: '7k/R7/5N2/8/8/8/8/6K1 w - - 0 1', n: 1,
+    how: 'Rook and knight work together in the corner: the knight protects the rook and covers the last escape square.',
+    tip: 'Put the rook next to the cornered king where the knight defends it.' },
+  { id: 'boden', line: "Ba6#", steps: ["Bishop to a6 checks along the diagonal. The other bishop covers b8 and c7, and the king's own pieces block d7 and d8."], name: 'Boden\u2019s mate', fen: '2kr4/p2n4/2p5/8/5B2/8/8/5BK1 w - - 0 1', n: 1,
+    how: 'Two bishops on crossing diagonals trap a king that castled queenside. Its own pieces block the remaining squares.',
+    tip: 'One bishop already controls b8 and c7. Bring the other to the long diagonal toward b7.' },
+  { id: 'opera', line: "Qb8+ Nxb8 Rd8#", steps: ["Queen sacrifice on b8 with check. Only the knight can take.", "The d-file is now open. Rook to d8, protected by the bishop on g5, is mate."], name: 'Opera mate (Morphy, 1858)', fen: '4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 1 16', n: 2,
+    how: 'A famous finish: sacrifice the queen to drag the knight away, then the rook mates on the open d-file, backed by the bishop.',
+    tip: 'Check on b8 to pull the knight off d7, then use the open file.' },
+  { id: 'epaul', line: "Qe6#", steps: ["Queen to e6 checks straight down the file. The rooks on d8 and f8 take away the king's side squares."], name: 'Epaulette mate', fen: '3rkr2/8/3P4/8/8/8/8/4Q1K1 w - - 0 1', n: 1,
+    how: 'The king\u2019s own rooks sit on both sides like shoulder pads, so a queen check straight in front is mate.',
+    tip: 'Check the king head-on along the e-file from a safe square.' },
+  { id: 'damiano', line: "Qh7#", steps: ["Queen up the h-file to h7. The pawn on g6 protects it, so the king can't take."], name: 'Damiano\u2019s mate', fen: '5rk1/5p2/6P1/8/8/8/8/6KQ w - - 0 1', n: 1,
+    how: 'A pawn on g6 supports the queen on h7. The king can\u2019t take a protected queen.',
+    tip: 'Slide the queen up the open h-file next to the king.' },
+  { id: 'scholar', line: "Qxf7#", steps: ["Take on f7 with the queen. The bishop on c4 protects it."], name: 'Scholar\u2019s mate', fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4', n: 1,
+    how: 'Queen and bishop both aim at f7, the weakest square at the start because only the king guards it.',
+    tip: 'Take on f7 with the queen; the bishop protects it.' },
+  { id: 'fool', line: "Qh4#", steps: ["Queen to h4. The diagonal to the king is open and nothing can block it."], name: 'Fool\u2019s mate (playing Black)', fen: 'rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2', n: 1,
+    how: 'The fastest mate in chess. White weakened the diagonal next to the king, and the black queen walks in.',
+    tip: 'Look at the open diagonal from your queen to the white king.' },
+  { id: 'ladder2', line: 'Rb7 Kf8 Ra8#', steps: ['Rook to b7 cuts the king off from the 7th rank.', 'The other rook checks on the 8th rank. The king can\u2019t climb: ladder mate.'], name: 'Rook ladder', fen: '6k1/8/8/8/8/8/R7/1R4K1 w - - 0 1', n: 2,
+    how: 'Two rooks work like a ladder: one cuts the king off from a rank, the other checks on the rank beyond it.',
+    tip: 'First cut off the 7th rank, then check on the 8th.' },
+  { id: 'qb3', line: 'Qd7 Kf8 Ba3+ Kg8 Qe8#', steps: ['Queen to d7 invades the 7th rank and eyes e8.', 'Bishop to a3 checks along the long diagonal and drives the king back.', 'Queen to e8 is mate: the bishop covers f8.'], name: 'Queen and bishop net', fen: '6k1/pp4pp/8/8/8/8/1B4PP/3Q2K1 w - - 0 1', n: 3,
+    how: 'The queen and bishop take squares from different angles until the king has no room. A quiet first move sets up the net.',
+    tip: 'Start with a quiet queen move into the 7th rank, then check with the bishop.' },
+  { id: 'qr4', line: 'Qe5 g5 Rb8+ Kh7 Qf6 g4 Qxf7#', steps: ['Centralise the queen on e5, eyeing g7 and the back rank.', 'Rook to b8 with check forces the king to h7.', 'Queen to f6 attacks f7 and threatens mate on g7.', 'Take f7: the king is trapped by the rook on the 8th rank.'], name: 'Queen and rook attack', fen: '6k1/5pp1/7p/8/8/8/1Q3PPP/1R4K1 w - - 0 1', n: 4,
+    how: 'A longer attack: the rook controls the back rank while the queen hunts the king. Each move makes a new threat, so the defender never gets time.',
+    tip: 'Use the queen in the center first, then check with the rook.' },
+];
+const ENDINGS = [
+  { id: 'kqk', name: 'King and queen vs king', fen: '4k3/8/8/8/8/8/8/3QK3 w - - 0 1',
+    how: 'Use the queen to shrink the king\u2019s box (stay a knight\u2019s move away), push it to the edge, then bring your king up and mate. Watch out for stalemate.' },
+  { id: 'krk', name: 'King and rook vs king', fen: '4k3/8/8/8/8/8/8/R3K3 w - - 0 1',
+    how: 'Cut the king off with the rook, walk your king in front of the enemy king (opposition), then check along the edge.' },
+  { id: 'rr', name: 'Two-rook ladder', fen: '6k1/8/8/8/8/8/8/RR2K3 w - - 0 1',
+    how: 'The rooks take turns checking, one rank at a time, like climbing a ladder, until the king hits the edge.' }
+];
+const TRAPS = [
+  { id: 'fool', name: 'Fool\u2019s mate', moves: 'f3 e5 g4 Qh4#', notes: ['White weakens the king\u2019s diagonal. Never push this pawn so early.', 'Black opens a path for the queen.', 'A second weakening move. The e1\u2013h4 diagonal is wide open.', 'Checkmate in two moves. Nothing can block or take the queen.'] },
+  { id: 'scholar', name: 'Scholar\u2019s mate', moves: 'e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#', notes: ['Grab the center.', 'Black copies.', 'The bishop eyes f7, which only the king defends.', 'Natural, but doesn\u2019t defend f7.', 'Now queen and bishop both hit f7.', 'A mistake: it attacks the queen but ignores the threat. (g6 or Qe7 defends.)', 'Checkmate. To stop this as Black, play ...g6 or ...Qe7 when the queen comes to h5.'] },
+  { id: 'legal', name: 'L\u00e9gal\u2019s mate (a queen sacrifice)', moves: 'e4 e5 Nf3 d6 Bc4 Bg4 Nc3 g6 Nxe5 Bxd1 Bxf7+ Ke7 Nd5#', notes: ['Center pawn.', 'Center pawn.', 'Knight attacks e5.', 'Defends e5.', 'Bishop aims at f7.', 'Pins the knight to the queen.', 'Develops.', 'A slow move. Now the trap works.', 'Surprise! The knight jumps out of the pin and gives up the queen.', 'Greedy: Black takes the queen.', 'Check, and the king must step forward.', 'The only move.', 'Checkmate with three minor pieces. A queen sacrifice for mate is the best trade in chess.'] },
+  { id: 'caro', name: 'Smothered mate trap in the Caro-Kann', moves: 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nd7 Qe2 Ngf6 Nd6#', notes: ['Center.', 'The Caro-Kann.', 'Center.', 'Challenges e4.', 'Defends e4.', 'Takes.', 'Recaptures.', 'Normal.', 'A sneaky move: the queen lines up on the e-file with the black king.', 'A natural blunder. Now the e7 pawn is pinned.', 'Smothered mate: the e7 pawn can\u2019t take because the queen pins it.'] },
+  { id: 'blackburne', name: 'Blackburne Shilling trap (as Black)', moves: 'e4 e5 Nf3 Nc6 Bc4 Nd4 Nxe5 Qg5 Nxf7 Qxg2 Rf1 Qxe4+ Be2 Nf3#', notes: ['Center.', 'Center.', 'Attacks e5.', 'Defends.', 'Italian setup.', 'A tricky move that seems to drop e5.', 'Greedy: White takes the bait.', 'Counterattack on g2 and the knight.', 'White keeps grabbing.', 'Black crashes through.', 'Saves the rook.', 'Check.', 'Forced block.', 'Smothered mate! The white pieces trap their own king.'] },
+  { id: 'englund', name: 'Englund Gambit trap (as Black)', moves: 'd4 e5 dxe5 Nc6 Nf3 Qe7 Bf4 Qb4+ Bd2 Qxb2 Bc3 Bb4 Qd2 Bxc3 Qxc3 Qc1#', notes: ['Queen\u2019s pawn.', 'A gambit.', 'Takes.', 'Attacks e5.', 'Defends.', 'Hits e5 again.', 'Defends e5 one more time.', 'Check, hitting b2 too.', 'Natural block.', 'Grabs b2, threatening the rook.', 'Attacks the queen, but walks into the trap.', 'Pins and attacks.', 'Looks solid...', 'Removes a defender.', 'Recaptures.', 'Back-rank checkmate.'] }
+];
+
+// ================= state =================
+const S = { tab: 'play', mode: 'play', start: E.START, moves: [], user: 0, level: 1, hints: true, flip: false, drill: null, demo: null, demoStep: 0 };
+let pos = new E.Pos();
+let selected = -1, legalTargets = [], pendingPromo = null, reveal = false;
+let editing = null; // {board: Array(64) of piece codes|0 (index 0 = a8), palette}
+const cache = new Map(), pending = new Set();
+let thinking = false, gen = 0;
+
+function key(n = S.moves.length) { return S.start + '|' + S.moves.slice(0, n).join(' '); }
+function rebuild() {
+  pos = new E.Pos(S.start);
+  const ok = [];
+  for (const u of S.moves) { const m = pos.fromUci(u); if (!m) break; pos.make(m); ok.push(u); }
+  S.moves = ok;
+}
+function save() {
+  const snap = { tab: S.tab, mode: S.mode, start: S.start, moves: S.moves, user: S.user, level: S.level, hints: S.hints, flip: S.flip, drill: S.drill, demo: S.demo, demoStep: S.demoStep };
+  try { localStorage.setItem('cc-state', JSON.stringify(snap)); } catch (e) {}
+  return snap;
+}
+function restore(d) {
+  if (!d || !d.start) { try { d = JSON.parse(localStorage.getItem('cc-state') || 'null'); } catch (e) { d = null; } }
+  if (d && d.start) Object.assign(S, d);
+  try { rebuild(); } catch (e) { S.start = E.START; S.moves = []; rebuild(); }
+}
+
+// ================= engine worker =================
+const WORKER_SRC = ChessEngine.toString() + `
+const E = ChessEngine();
+function toU(p, m) { return m ? p.uci(m) : ''; }
+onmessage = ev => {
+  const { id, start, moves, job, time, level } = ev.data;
+  const p = new E.Pos(start);
+  for (const u of moves) { const m = p.fromUci(u); if (m) p.make(m); }
+  let out = { id };
+  if (job === 'analyze') {
+    const r = E.search(p, { time });
+    const pv = []; const q = new E.Pos(start); for (const u of moves) q.make(q.fromUci(u));
+    for (const m of r.pv) { pv.push(q.uci(m)); q.make(m); }
+    out = { id, best: toU(p, r.best), score: r.score, pv, depth: r.depth };
+    // what would the opponent do if it were their move? (threat detection)
+    if (!p.inCheck() && r.best) {
+      p.makeNull(); const t = E.search(p, { time: Math.min(300, time / 3), depth: 5 }); p.unmakeNull();
+      out.threat = { best: t.best ? p.uci(t.best) : '', score: t.score };
+    }
+  } else if (job === 'think') {
+    const toPv = (r) => { const q = new E.Pos(start); for (const u of moves) q.make(q.fromUci(u)); return r.pv.map(m => { const u = q.uci(m); q.make(m); return u; }); };
+    const cands = [], excl = [];
+    for (let i = 0; i < 3; i++) {
+      const r = E.search(p, { time: i ? time * 0.25 : time * 0.5, exclude: excl });
+      if (!r.best) break; cands.push({ best: p.uci(r.best), score: r.score, pv: toPv(r) }); excl.push(r.best);
+    }
+    const forcing = [];
+    for (const m of p.legal()) {
+      const cap = E.mFlag(m) & 1; p.make(m); const chk = p.inCheck();
+      if (cap || chk || E.mPromo(m)) { const r = E.search(p, { depth: 3, time: 80 }); forcing.push({ m: p.stack[p.stack.length - 1][0], u: '', score: -r.score, reply: r.best ? p.uci(r.best) : '' }); }
+      p.unmake();
+    }
+    forcing.forEach(f => f.u = p.uci(f.m));
+    out = { id, cands, forcing: forcing.map(f => ({ u: f.u, score: f.score, reply: f.reply })) };
+  } else if (job === 'play') {
+    if (level.kind === 'search') { const r = E.search(p, { time: level.time }); out.best = toU(p, r.best); }
+    else {
+      const rs = E.rootScores(p, level.depth);
+      let best = null, bv = -1e9;
+      for (const r of rs) { const v = r.v + Math.random() * level.noise; if (v > bv) { bv = v; best = r.m; } }
+      out.best = toU(p, best);
+    }
+  }
+  postMessage(out);
+};`;
+let worker = null, jobs = [], current = null, jobId = 0;
+function spawn() {
+  try { worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }))); worker.onmessage = onResult; worker.onerror = () => { worker = null; }; }
+  catch (e) { worker = null; }
+}
+function onResult(ev) {
+  const d = ev.data; if (!current || d.id !== current.id) return;
+  const j = current; current = null; j.cb(d); runNext();
+}
+function runNext() {
+  if (current || !jobs.length) return;
+  current = jobs.shift();
+  const msg = { id: current.id, start: current.start, moves: current.moves, job: current.job, time: current.time, level: current.level };
+  if (worker) worker.postMessage(msg);
+  else setTimeout(() => { // fallback: run on the page
+    const p = new E.Pos(msg.start); for (const u of msg.moves) p.make(p.fromUci(u));
+    let out = { id: msg.id };
+    if (msg.job === 'analyze') { const r = E.search(p, { time: Math.min(msg.time, 700) }); const q = new E.Pos(msg.start); for (const u of msg.moves) q.make(q.fromUci(u)); const pv = r.pv.map(m => { const u = q.uci(m); q.make(m); return u; }); out = { id: msg.id, best: r.best ? p.uci(r.best) : '', score: r.score, pv }; }
+    else { const r = E.search(p, { time: msg.level.time || 300, depth: msg.level.depth ? msg.level.depth + 1 : 64 }); out.best = r.best ? p.uci(r.best) : ''; }
+    onResult({ data: out });
+  }, 30);
+}
+function enqueue(job, opts, cb) { jobs.push({ id: ++jobId, job, start: S.start, moves: S.moves.slice(), cb, ...opts }); runNext(); }
+function resetJobs() {
+  gen++; jobs = []; pending.clear(); if (typeof thinkPending !== 'undefined') thinkPending = '';
+  if (current) { current = null; if (worker) { worker.terminate(); spawn(); } }
+  thinking = false;
+}
+
+// ================= game flow =================
+function computerSide() {
+  if (S.mode === 'play' || S.mode === 'drill') return S.user ^ 1;
+  return -1;
+}
+function analyzeTime() { return S.mode === 'free' || S.mode === 'live' ? 1600 : 1100; }
+function ensureAnalysis(k = key(), then) {
+  if (cache.has(k)) { then && then(cache.get(k)); return; }
+  if (pending.has(k)) { if (then) waiters.push([k, then]); return; }
+  pending.add(k); const g = gen;
+  if (then) waiters.push([k, then]);
+  enqueue('analyze', { time: analyzeTime() }, r => {
+    if (g !== gen) return;
+    pending.delete(k); cache.set(k, r);
+    for (const [wk, fn] of waiters.splice(0)) { if (wk === k) fn(r); else waiters.push([wk, fn]); }
+    renderCoach();
+  });
+}
+const waiters = [];
+
+function afterChange() {
+  selected = -1; legalTargets = []; reveal = false;
+  save(); renderBoard(); renderCoach(); renderMoves();
+  if (S.mode === 'demo' || editing) return;
+  const st = pos.status();
+  // analyse the position (also gives feedback on the move just played)
+  if (!st) ensureAnalysis();
+  else if (S.moves.length) cache.set(key(), { score: st === 'checkmate' ? -E.MATE : 0, best: '', pv: [], over: st });
+  if (!st && pos.side === computerSide()) {
+    thinking = true; renderCoach();
+    const g = gen, k = key();
+    const play = () => {
+      const lvl = S.mode === 'drill' ? LEVELS[3] : LEVELS[S.level];
+      if (lvl.kind === 'search' && lvl.time >= 1000 && cache.has(k) && cache.get(k).best) { setTimeout(() => apply(cache.get(k).best), 350); return; }
+      enqueue('play', { level: lvl }, r => { if (g !== gen) return; setTimeout(() => { if (g === gen) apply(r.best); }, 250); });
+    };
+    ensureAnalysis(k, () => { if (g === gen && key() === k) play(); });
+  }
+  function apply(u) { thinking = false; if (key() !== k0) return; const m = pos.fromUci(u); if (m) doMove(m); else renderCoach(); }
+  const k0 = key();
+}
+function doMove(m) {
+  S.moves.push(pos.uci(m)); pos.make(m); afterChange();
+}
+
+// ================= board =================
+const boardEl = $('board'), arrowsEl = $('arrows');
+function sqToIdx(s) { const r = s >> 4, f = s & 7; return S.flip ? r * 8 + (7 - f) : (7 - r) * 8 + f; }
+function idxToSq(i) { const row = (i / 8) | 0, col = i % 8; return S.flip ? row * 16 + (7 - col) : (7 - row) * 16 + col; }
+function renderBoard() {
+  const last = S.moves.length ? S.moves[S.moves.length - 1] : '';
+  const lf = last ? E.sqFrom(last.slice(0, 2)) : -1, lt = last ? E.sqFrom(last.slice(2, 4)) : -1;
+  const chk = !editing && pos.inCheck() ? pos.kings[pos.side] : -1;
+  let html = '';
+  for (let i = 0; i < 64; i++) {
+    const s = idxToSq(i), r = s >> 4, f = s & 7, light = (r + f) & 1;
+    let p;
+    if (editing) { const ei = (7 - r) * 8 + f; p = editing.board[ei]; } else p = pos.b[s];
+    const cls = ['sq', light ? 'l' : 'd'];
+    if (!editing && (s === lf || s === lt)) cls.push('last');
+    if (s === selected) cls.push('sel');
+    if (s === chk) cls.push('chk');
+    const tgt = legalTargets.find(m => E.mTo(m) === s);
+    if (tgt) cls.push(pos.b[s] || (E.mFlag(tgt) & 2) ? 'cap' : 'mv');
+    const row = (i / 8) | 0, col = i % 8;
+    let coords = '';
+    if (col === 0) coords += `<span class="rk">${r + 1}</span>`;
+    if (row === 7) coords += `<span class="fl">${'abcdefgh'[f]}</span>`;
+    html += `<div class="${cls.join(' ')}" data-sq="${s}">${coords}${p ? `<img alt="" draggable="false" src="${PIECES[PIECE_KEY(p)]}">` : ''}</div>`;
+  }
+  boardEl.innerHTML = html;
+  boardEl.setAttribute('aria-label', 'Chess board, ' + (pos.side ? 'Black' : 'White') + ' to move');
+  drawArrows();
+  renderEval();
+}
+function arrow(fromSq, toSq, color, w = 0.16) {
+  const c = s => { const i = sqToIdx(s); return [i % 8 + 0.5, ((i / 8) | 0) + 0.5]; };
+  const [x1, y1] = c(fromSq), [x2, y2] = c(toSq);
+  const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L;
+  const hx = x2 - ux * 0.32, hy = y2 - uy * 0.32;
+  const px = -uy, py = ux, hw = 0.28;
+  return `<g fill="${color}" stroke="${color}" opacity=".82"><line x1="${x1 + ux * 0.2}" y1="${y1 + uy * 0.2}" x2="${hx}" y2="${hy}" stroke-width="${w}" stroke-linecap="round"/><path d="M${x2 - ux * 0.08} ${y2 - uy * 0.08} L${hx + px * hw} ${hy + py * hw} L${hx - px * hw} ${hy - py * hw}Z" stroke="none"/></g>`;
+}
+function drawArrows() {
+  let svg = '';
+  if (!editing && S.mode !== 'demo') {
+    const a = cache.get(key());
+    if (a && a.best && showSuggestion()) svg += arrow(E.sqFrom(a.best.slice(0, 2)), E.sqFrom(a.best.slice(2, 4)), 'var(--hint)');
+  }
+  arrowsEl.innerHTML = svg;
+}
+function renderEval() {
+  const a = cache.get(key());
+  let txt = '', pct = 50;
+  if (a && !editing) {
+    const sw = pos.side ? -1 : 1; let sc = a.score * sw;
+    const mi = E.mateIn(a.score);
+    if (a.over === 'checkmate') { pct = pos.side ? 100 : 0; txt = pos.side ? '1-0' : '0-1'; }
+    else if (a.over) { txt = '½'; }
+    else if (mi) { pct = mi * sw > 0 ? 100 : 0; txt = 'M' + Math.abs(mi); }
+    else { pct = 50 + 50 * Math.tanh(sc / 500); txt = (sc > 0 ? '+' : '') + (sc / 100).toFixed(1); }
+  }
+  $('evalfill').style.height = (S.flip ? 100 - pct : pct) + '%';
+  $('evalbar').classList.toggle('flip', S.flip);
+  $('evaltxt').textContent = txt;
+}
+boardEl.addEventListener('click', e => {
+  const el = e.target.closest('.sq'); if (!el) return;
+  const s = +el.dataset.sq;
+  if (editing) { editSquare(s); return; }
+  if (S.mode === 'demo' || pendingPromo) return;
+  if (pos.status()) return;
+  if (thinking || pos.side === computerSide()) return;
+  const mv = legalTargets.filter(m => E.mTo(m) === s);
+  if (selected >= 0 && mv.length) {
+    if (mv.length > 1) { askPromo(mv); return; }
+    doMove(mv[0]); return;
+  }
+  const p = pos.b[s];
+  if (p && (p >> 3) === pos.side) { selected = s; legalTargets = pos.legal().filter(m => E.mFrom(m) === s); }
+  else { selected = -1; legalTargets = []; }
+  renderBoard();
+});
+function askPromo(mv) {
+  pendingPromo = mv;
+  const c = pos.side ? 'b' : 'w';
+  $('promo').innerHTML = '<p>Promote to</p>' + [5, 4, 3, 2].map(t => `<button type="button" data-t="${t}" aria-label="${NAMES[t]}"><img alt="" src="${PIECES[c + ' PNBRQK'[t]]}"></button>`).join('');
+  $('promo').hidden = false;
+}
+$('promo').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const m = pendingPromo.find(m => E.mPromo(m) === +b.dataset.t);
+  pendingPromo = null; $('promo').hidden = true; if (m) doMove(m);
+});
+
+// ================= coach panel =================
+function showSuggestion() {
+  if (S.mode === 'demo') return false;
+  if (pos.side === computerSide()) return false;
+  if (S.mode === 'live' && pos.side !== S.user) return false;
+  return S.hints || reveal;
+}
+function cp(score) { const mi = E.mateIn(score); if (mi) return mi > 0 ? 10000 - mi * 10 : -10000 - mi * 10; return Math.max(-3000, Math.min(3000, score)); }
+function sanLine(start, moves, pv, max = 8) {
+  const p = new E.Pos(start); for (const u of moves) p.make(p.fromUci(u));
+  const out = [];
+  for (const u of pv.slice(0, max)) { const m = p.fromUci(u); if (!m) break; const num = p.side === 0 ? p.full + '. ' : (out.length === 0 ? p.full + '... ' : ''); out.push(num + p.san(m)); p.make(m); }
+  return out.join(' ');
+}
+function evalWords(score, side) {
+  const mi = E.mateIn(score);
+  const who = side ? 'Black' : 'White', other = side ? 'White' : 'Black';
+  if (mi > 0) return `${who} has a forced checkmate in ${mi}.`;
+  if (mi < 0) return `${other} has a forced checkmate in ${-mi}. Defend carefully.`;
+  const a = Math.abs(score), w = score > 0 ? who : other;
+  if (a < 40) return 'The position is about equal.';
+  if (a < 120) return `${w} is slightly better.`;
+  if (a < 300) return `${w} is clearly better.`;
+  return `${w} is winning.`;
+}
+function feedbackFor(n) {
+  // feedback on move number n (1-based) using analyses before and after
+  if (n < 1) return null;
+  const before = cache.get(key(n - 1)), after = cache.get(key(n));
+  if (!before || !after) return null;
+  const p = new E.Pos(S.start); for (const u of S.moves.slice(0, n - 1)) p.make(p.fromUci(u));
+  const u = S.moves[n - 1], m = p.fromUci(u); if (!m) return null;
+  const san = p.san(m), bestM = p.fromUci(before.best);
+  const bestSan = bestM ? p.san(bestM) : '';
+  const played = after.over === 'checkmate' ? E.MATE : -after.score;
+  const loss = cp(before.score) - cp(played);
+  const bm = E.mateIn(before.score), pm = E.mateIn(played);
+  let label, tone, text = '';
+  if (after.over === 'checkmate') { label = 'Checkmate!'; tone = 'great'; text = 'Game over. Beautiful finish.'; }
+  else if (u === before.best || loss <= 15) { label = bm > 0 ? 'Best: keeps the mating attack' : 'Best move'; tone = 'great'; text = bm > 0 && pm > 0 ? `Checkmate in ${pm} is still on the board.` : 'Exactly what the coach would play.'; }
+  else if (bm > 0 && pm <= 0) { label = 'Missed checkmate'; tone = 'bad'; text = `${bestSan} would have forced mate in ${bm}.`; }
+  else if (loss <= 50) { label = 'Good move'; tone = 'good'; text = `Also strong was ${bestSan}.`; }
+  else if (loss <= 120) { label = 'Inaccuracy'; tone = 'meh'; text = `${bestSan} was better.`; }
+  else if (loss <= 300) { label = 'Mistake'; tone = 'bad'; text = `${bestSan} was better.`; }
+  else { label = 'Blunder'; tone = 'bad'; text = `${bestSan} was much better.`; }
+  let why = [];
+  if (tone !== 'great' && bestM) why = E.explain(p, bestM);
+  let reply = '';
+  if ((tone === 'bad') && after.best) {
+    const q = new E.Pos(S.start); for (const x of S.moves.slice(0, n)) q.make(q.fromUci(x));
+    const rm = q.fromUci(after.best);
+    if (rm) { const rs = q.san(rm); const rw = E.explain(q, rm)[0]; reply = `Now the opponent can answer ${rs}: ${rw.charAt(0).toLowerCase() + rw.slice(1)}`; }
+  }
+  return { san, label, tone, text, why, reply, side: p.side };
+}
+function renderCoach() {
+  const out = [];
+  const st = pos.status();
+  const a = cache.get(key());
+  const sideName = pos.side ? 'Black' : 'White';
+  // status
+  let status = '';
+  if (editing) status = 'Fix any wrong squares, then analyse.';
+  else if (S.mode === 'demo') status = '';
+  else if (st === 'checkmate') status = `Checkmate. ${pos.side ? 'White' : 'Black'} wins.`;
+  else if (st === 'stalemate') status = 'Stalemate: the side to move has no legal move but isn\u2019t in check. It\u2019s a draw.';
+  else if (st) status = 'Draw (' + ({ insufficient: 'not enough material to mate', fifty: '50-move rule', repetition: 'threefold repetition' }[st]) + ').';
+  else if (thinking || pos.side === computerSide()) status = 'The computer is thinking\u2026';
+  else if (S.mode === 'free') status = `${sideName} to move.`;
+  else if (S.mode === 'live') status = pos.side === S.user ? `Your move (${sideName}).` : 'Waiting for your opponent\u2026';
+  else status = `Your move (${sideName}).`;
+  $('status').textContent = status;
+
+  if (S.mode === 'demo') { renderDemo(); return; }
+  if (editing) { $('coach').innerHTML = ''; return; }
+
+  // feedback on last human move
+  const n = S.moves.length;
+  let fbN = 0;
+  if (S.mode === 'free') fbN = n;
+  else if (S.mode === 'live') { for (let i = n; i >= 1; i--) { const p = new E.Pos(S.start); for (const u of S.moves.slice(0, i - 1)) p.make(p.fromUci(u)); if (p.side === S.user) { fbN = i; break; } } }
+  else for (let i = n; i >= 1; i--) { const p = new E.Pos(S.start); for (const u of S.moves.slice(0, i - 1)) p.make(p.fromUci(u)); if (p.side === S.user) { fbN = i; break; } }
+  const fb = feedbackFor(fbN);
+  if (fb) {
+    out.push(`<section class="card fb ${fb.tone}"><h3>${esc(fb.san)}: ${esc(fb.label)}</h3><p>${esc(fb.text)}</p>${fb.why.length ? `<ul>${fb.why.slice(0, 3).map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}${fb.reply ? `<p class="warn">${esc(fb.reply)}</p>` : ''}</section>`);
+  } else if (fbN && pending.size) out.push('<section class="card fb"><p class="muted">Checking your last move\u2026</p></section>');
+
+  if (!st && pos.side !== computerSide() && !(S.mode === 'live' && pos.side !== S.user)) {
+    // dangers
+    const dang = E.dangers(pos, pos.side);
+    if (a && a.threat && a.threat.best) {
+      const tm = E.mateIn(a.threat.score);
+      if (tm > 0) {
+        const q = new E.Pos(S.start); for (const u of S.moves) q.make(q.fromUci(u)); q.makeNull(); const m = q.fromUci(a.threat.best); const s = m ? q.san(m) : '';
+        dang.unshift(`Watch out: your opponent threatens checkmate${s ? ' starting with ' + s : ''}.`);
+      }
+    }
+    if (pos.inCheck()) dang.unshift('You are in check: move the king, block, or capture the checking piece.');
+    if (dang.length) out.push(`<section class="card danger"><h3>Watch out</h3><ul>${dang.slice(0, 3).map(d => `<li>${esc(d)}</li>`).join('')}</ul></section>`);
+
+    if (!a) out.push('<section class="card sug"><p class="muted">The coach is calculating the best move\u2026</p></section>');
+    else if (a.best) {
+      const m = pos.fromUci(a.best);
+      if (!showSuggestion()) out.push(`<section class="card sug"><p>${esc(evalWords(a.score, pos.side))}</p><button type="button" id="reveal" class="primary">Show the coach\u2019s move</button></section>`);
+      else if (m) {
+        const why = E.explain(pos, m, { pv: a.pv }), mi = E.mateIn(a.score);
+        const line = sanLine(S.start, S.moves, a.pv, 9);
+        out.push(`<section class="card sug"><div class="sugtop"><span class="lbl">Coach suggests</span>${mi > 0 ? `<span class="badge">Mate in ${mi}</span>` : ''}</div><p class="bigmove">${esc(pos.san(m))}</p><ul>${why.map(w => `<li>${esc(w)}</li>`).join('')}</ul><p class="muted">${esc(evalWords(a.score, pos.side))}</p>${line ? `<p class="line"><span>Plan</span> ${esc(line)}</p>` : ''}<div class="row"><button type="button" id="playbest">Play ${esc(pos.san(m))}</button><button type="button" id="think">Think it through</button></div></section>`);
+        out.push(thinkHtml());
+      }
+    }
+  }
+  if (st && S.mode === 'drill') {
+    const won = st === 'checkmate' && pos.side !== S.user;
+    out.push(`<section class="card ${won ? 'fb great' : 'fb meh'}"><h3>${won ? 'You did it!' : 'Not quite'}</h3><p>${won ? 'That\u2019s the pattern. Try the next one, or play it again from the start.' : 'The coach escaped. Reset and try again; turn on the suggestion if you get stuck.'}</p><button type="button" id="retry">Try again</button></section>`);
+  }
+  if (S.mode === 'drill' && S.drill) {
+    const d = PATTERNS.find(p => p.id === S.drill) || ENDINGS.find(p => p.id === S.drill);
+    if (d) out.unshift(`<section class="card drillinfo"><h3>${esc(d.name)}</h3><p>${esc(d.how)}</p>${d.tip ? `<p class="muted">Hint: ${esc(d.tip)}</p>` : ''}</section>`);
+  }
+  $('coach').innerHTML = out.join('');
+  drawArrows(); renderEval();
+}
+const thinkCache = new Map(); let thinkPending = '';
+function thinkHtml() {
+  const k = key();
+  if (thinkPending === k) return '<section class="card think"><p class="muted">Thinking through every candidate move\u2026</p></section>';
+  const t = thinkCache.get(k); if (!t) return '';
+  const a = cache.get(k); const side = pos.side;
+  const sanOf = (p0, u) => { const m = p0.fromUci(u); return m ? p0.san(m) : u; };
+  const after = (u) => { const q = new E.Pos(S.start); for (const x of S.moves) q.make(q.fromUci(x)); q.make(q.fromUci(u)); return q; };
+  // 1. opponent
+  let opp = '';
+  if (a && a.threat && a.threat.best) {
+    const q = new E.Pos(S.start); for (const x of S.moves) q.make(q.fromUci(x)); q.makeNull(); const tm = q.fromUci(a.threat.best);
+    if (tm) { const tsan = q.san(tm), mi = E.mateIn(a.threat.score); opp = mi > 0 ? `They threaten checkmate, starting with ${tsan}. Deal with that first.` : cp(a.threat.score) >= 200 ? `They threaten ${tsan}, winning material. Defend or counter-attack.` : `Nothing urgent. If you passed, their best idea would be ${tsan}.`; }
+  }
+  if (!opp && S.moves.length) { const q = new E.Pos(S.start); for (const x of S.moves.slice(0, -1)) q.make(q.fromUci(x)); const lm = q.fromUci(S.moves[S.moves.length - 1]); if (lm) opp = `Their last move ${q.san(lm)}: ${E.explain(q, lm, { threats: false })[0]}`; }
+  // 2. forcing moves
+  const bestScore = t.cands[0] ? cp(t.cands[0].score) : 0;
+  const forcing = t.forcing.slice().sort((x, y) => y.score - x.score).slice(0, 8).map(f => {
+    const san = sanOf(pos, f.u), d = bestScore - cp(f.score);
+    let verdict, cls;
+    if (d <= 30) { verdict = 'strong'; cls = 'good'; } else if (d <= 150) { verdict = 'playable'; cls = 'meh'; }
+    else { cls = 'bad'; const q = after(f.u); verdict = f.reply ? `bad: ${sanOf(q, f.reply)} refutes it` : 'bad'; }
+    return `<li><b>${esc(san)}</b> <span class="v-${cls}">${esc(verdict)}</span></li>`;
+  });
+  // 3. candidates
+  const cands = t.cands.map((c, i) => {
+    const m = pos.fromUci(c.best); if (!m) return '';
+    const why = E.explain(pos, m, { pv: c.pv, threats: i === 0 }).slice(0, 2).join(' ');
+    return `<li><b>${esc(pos.san(m))}</b> <span class="muted">${esc(evalWords(c.score, side))}</span><br>${esc(why)}<br><span class="small">Line: ${esc(sanLine(S.start, S.moves, c.pv, 6))}</span></li>`;
+  });
+  // 4. decision
+  let decide = '';
+  if (t.cands.length >= 2) {
+    const m0 = pos.fromUci(t.cands[0].best), m1 = pos.fromUci(t.cands[1].best);
+    const d = cp(t.cands[0].score) - cp(t.cands[1].score);
+    const mm = E.mateIn(t.cands[0].score);
+    decide = mm > 0 ? `${pos.san(m0)} forces checkmate in ${mm}. Always look for a forced mate before anything else.` : d >= 100 ? `${pos.san(m0)} is clearly best, about ${(d / 100).toFixed(1)} points better than ${pos.san(m1)}. Before you play it, blunder-check: after it, can they take something or check you?` : `${pos.san(m0)} and ${pos.san(m1)} are close. Pick the one whose plan you understand, then blunder-check it.`;
+  } else if (t.cands.length) decide = `Only one move makes sense here: ${pos.san(pos.fromUci(t.cands[0].best))}.`;
+  return `<section class="card think"><h3>How a strong player thinks here</h3><ol class="tsteps">
+    <li><strong>What does my opponent want?</strong><br>${esc(opp || 'No threats yet.')}</li>
+    <li><strong>My forcing moves: checks, captures, threats</strong>${forcing.length ? `<ul class="forcing">${forcing.join('')}</ul>` : '<br>None right now, so look for a plan: improve your worst piece, or target a weakness.'}</li>
+    <li><strong>Candidate moves</strong><ol class="cands">${cands.join('')}</ol></li>
+    <li><strong>Decision</strong><br>${esc(decide)}</li></ol></section>`;
+}
+function startThink() {
+  const k = key(); if (thinkCache.has(k) || thinkPending === k) return;
+  thinkPending = k; renderCoach(); const g = gen;
+  enqueue('think', { time: 2200 }, r => { if (g !== gen) { thinkPending = ''; return; } thinkPending = ''; thinkCache.set(k, r); if (key() === k) renderCoach(); });
+}
+$('coach').addEventListener('click', e => {
+  const id = e.target.id;
+  if (id === 'think') { startThink(); return; }
+  if (id === 'reveal') { reveal = true; renderCoach(); }
+  else if (id === 'playbest') { const a = cache.get(key()); const m = a && pos.fromUci(a.best); if (m && !thinking) doMove(m); }
+  else if (id === 'retry') startDrill(S.drill);
+});
+function renderMoves() {
+  const p = new E.Pos(S.start); const parts = [];
+  S.moves.forEach((u, i) => { const m = p.fromUci(u); if (!m) return; const num = p.side === 0 ? `<b>${p.full}.</b>` : (i === 0 ? `<b>${p.full}\u2026</b>` : ''); parts.push(`${num}<span class="${i === S.moves.length - 1 ? 'cur' : ''}">${esc(p.san(m))}</span>`); p.make(m); });
+  $('moves').innerHTML = parts.join(' ') || '<span class="muted">No moves yet.</span>';
+  $('moves').scrollTop = 1e6;
+}
+
+// ================= controls =================
+function newGame(start = E.START) {
+  resetJobs(); editing = null; S.start = start; S.moves = []; S.demo = null; rebuild();
+  if (S.mode === 'play') S.flip = S.user === 1;
+  showEditor(false); afterChange();
+}
+$('undo').addEventListener('click', () => {
+  if (S.mode === 'demo') { demoGo(S.demoStep - 1); return; }
+  if (!S.moves.length) return;
+  resetJobs();
+  let n = 1;
+  if (S.mode === 'play' || S.mode === 'drill') {
+    // go back to the last position where it was your turn
+    const p = new E.Pos(S.start); const sides = []; for (const u of S.moves) { sides.push(p.side); p.make(p.fromUci(u)); }
+    n = 0; for (let i = S.moves.length - 1; i >= 0; i--) { n++; if (sides[i] === S.user) break; }
+  }
+  S.moves.splice(-n); rebuild(); afterChange();
+});
+$('flip').addEventListener('click', () => { S.flip = !S.flip; save(); renderBoard(); });
+$('new').addEventListener('click', () => {
+  if (S.mode === 'drill' && S.drill) startDrill(S.drill);
+  else if (S.mode === 'demo') demoGo(0);
+  else newGame(S.mode === 'free' && S.start !== E.START ? S.start : E.START);
+});
+function setMode(mode) {
+  S.mode = mode; S.drill = null;
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+  $('playopts').hidden = mode !== 'play';
+  newGame();
+}
+document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => { setTab('play'); setMode(b.dataset.mode); }));
+document.querySelectorAll('[data-color]').forEach(b => b.addEventListener('click', () => {
+  S.user = +b.dataset.color;
+  document.querySelectorAll('[data-color]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  newGame();
+}));
+$('level').addEventListener('change', e => { S.level = +e.target.value; save(); });
+$('hints').addEventListener('change', e => { S.hints = e.target.checked; save(); renderCoach(); renderBoard(); });
+
+// tabs
+function setTab(t) {
+  S.tab = t;
+  document.querySelectorAll('[role=tab]').forEach(b => { const on = b.dataset.tab === t; b.setAttribute('aria-selected', String(on)); $('p-' + b.dataset.tab).hidden = !on; });
+  save();
+}
+document.querySelectorAll('[role=tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
+
+// ================= drills & demos =================
+function startDrill(id) {
+  const d = PATTERNS.find(p => p.id === id) || ENDINGS.find(p => p.id === id); if (!d) return;
+  resetJobs(); editing = null; showEditor(false);
+  S.mode = 'drill'; S.drill = id; S.demo = null; S.start = d.fen; S.moves = []; rebuild();
+  S.user = pos.side; S.flip = pos.side === 1;
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  $('playopts').hidden = true;
+  setTab('play'); afterChange();
+  boardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function startDemo(id) {
+  resetJobs(); editing = null; showEditor(false);
+  const dm = getDemo(id); if (!dm) return;
+  S.mode = 'demo'; S.demo = id; S.drill = null; S.start = dm.start; S.flip = new E.Pos(dm.start).side === 1;
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  $('playopts').hidden = true;
+  setTab('play'); demoGo(0);
+  boardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function getDemo(id) {
+  const t = TRAPS.find(x => x.id === id); if (t) return { name: t.name, start: E.START, moves: t.moves, notes: t.notes };
+  const pt = PATTERNS.find(x => x.id === id.replace(/^p:/, ''));
+  if (pt && pt.line) {
+    const sans = pt.line.split(' '), notes = []; let k = 0;
+    for (let i = 0; i < sans.length; i++) notes.push(i % 2 === 0 ? `Step ${k + 1}: ${pt.steps[k++] || ''}` : `Their reply: ${sans[i]}. ${i === 1 && sans.length > 2 ? 'It was forced or their best defence.' : ''}`);
+    return { name: pt.name, start: pt.fen, moves: pt.line, notes };
+  }
+  return null;
+}
+function demoGo(step) {
+  const t = getDemo(S.demo); if (!t) return;
+  const sans = t.moves.split(' ');
+  step = Math.max(0, Math.min(sans.length, step)); S.demoStep = step;
+  S.start = t.start;
+  const p = new E.Pos(t.start); const ms = [];
+  for (const s of sans.slice(0, step)) { const m = p.legal().find(m => p.san(m) === s); if (!m) break; ms.push(p.uci(m)); p.make(m); }
+  S.moves = ms; rebuild(); save(); renderBoard(); renderMoves(); renderCoach();
+}
+function renderDemo() {
+  const t = getDemo(S.demo); if (!t) return;
+  const sans = t.moves.split(' '), i = S.demoStep;
+  const note = i === 0 ? 'Tap Next to play through it one move at a time.' : t.notes[i - 1];
+  $('status').textContent = t.name;
+  $('coach').innerHTML = `<section class="card demo"><p class="lbl">Move ${i} of ${sans.length}${i ? ': ' + esc(sans[i - 1]) : ''}</p><p class="note">${esc(note)}</p><div class="row"><button type="button" id="dprev" ${i === 0 ? 'disabled' : ''}>Back</button><button type="button" id="dnext" class="primary" ${i === sans.length ? 'disabled' : ''}>Next</button></div>${i === sans.length ? (S.demo.startsWith('p:') ? `<button type="button" data-drill="${esc(S.demo.slice(2))}">Now try it yourself</button>` : '<p class="muted">Now try the checkmate patterns to practise finishing games like this.</p>') : ''}</section>`;
+}
+$('coach').addEventListener('click', e => { if (e.target.id === 'dprev') demoGo(S.demoStep - 1); if (e.target.id === 'dnext') demoGo(S.demoStep + 1); });
+function renderLibrary() {
+  const groups = [[1, '1-step mates', 'One move and it\u2019s over. Spot these instantly.'], [2, '2-step mates', 'A check or sacrifice first, then the mate. Most need a surprising first move.'], [3, '3-step and longer mates', 'Build a net: quiet moves and checks that leave the king nowhere to go.']];
+  $('patterns').innerHTML = groups.map(([n, title, sub]) => {
+    const list = PATTERNS.filter(p => n === 3 ? p.n >= 3 : p.n === n);
+    return `<h3 class="grp">${title}</h3><p class="muted small">${sub}</p>` + list.map(p => `<article class="pat"><div class="mini">${miniBoard(p.fen)}</div><div><h3>${esc(p.name)}</h3><p>${esc(p.how)}</p>
+      <details><summary>Show the ${p.n} step${p.n > 1 ? 's' : ''}</summary><ol class="steps">${(p.steps || []).map((s, i) => { const mv = (p.line || '').split(' ')[i * 2]; const rep = (p.line || '').split(' ')[i * 2 + 1]; return `<li><strong>${esc(mv || '')}</strong> ${esc(s)}${rep ? ` <span class="muted">They answer ${esc(rep)}.</span>` : ''}</li>`; }).join('')}</ol></details>
+      <div class="row"><button type="button" data-drill="${p.id}">Try it (mate in ${p.n})</button><button type="button" data-demo="p:${p.id}">Watch the steps</button></div></div></article>`).join('');
+  }).join('');
+  $('endings').innerHTML = ENDINGS.map(p => `<article class="pat"><div class="mini">${miniBoard(p.fen)}</div><div><h3>${esc(p.name)}</h3><p>${esc(p.how)}</p><button type="button" data-drill="${p.id}">Practise against the coach</button></div></article>`).join('');
+  $('traps').innerHTML = TRAPS.map(t => `<article class="trap"><h3>${esc(t.name)}</h3><p class="muted">${esc(t.moves.split(' ').length)} moves</p><button type="button" data-demo="${t.id}">Watch it step by step</button></article>`).join('');
+}
+function miniBoard(fen) {
+  const p = new E.Pos(fen); const flip = p.side === 1; let h = '';
+  for (let i = 0; i < 64; i++) { const row = (i / 8) | 0, col = i % 8; const s = flip ? row * 16 + (7 - col) : (7 - row) * 16 + col; const pc = p.b[s]; h += `<i class="${((s >> 4) + (s & 7)) & 1 ? 'l' : 'd'}">${pc ? `<img alt="" src="${PIECES[PIECE_KEY(pc)]}">` : ''}</i>`; }
+  return h;
+}
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-drill]'); if (d) startDrill(d.dataset.drill);
+  const t = e.target.closest('[data-demo]'); if (t) startDemo(t.dataset.demo);
+});
+
+// ================= screenshot reading =================
+let shot = null, shotBox = null;
+const prev = $('shotprev');
+async function loadImage(file) {
+  if (!file || !/^image\//.test(file.type)) { shotMsg('That file isn\u2019t an image. Use a PNG or JPG screenshot.', true); return; }
+  shotMsg('Reading the screenshot\u2026');
+  try {
+    const bmp = await createImageBitmap(file);
+    const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; c.getContext('2d').drawImage(bmp, 0, 0);
+    return c;
+  } catch (e) {
+    return await new Promise((res, rej) => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0); res(c); }; img.onerror = rej; img.src = URL.createObjectURL(file); });
+  }
+}
+function shotMsg(t, bad) { const el = $('shotmsg'); el.textContent = t; el.classList.toggle('bad', !!bad); }
+function drawPreview() {
+  if (!shot) { prev.hidden = true; return; }
+  prev.hidden = false;
+  const maxW = Math.min(prev.parentElement.clientWidth || 360, 560), sc = Math.min(1, maxW / shot.width);
+  prev.width = Math.round(shot.width * sc); prev.height = Math.round(shot.height * sc);
+  const x = prev.getContext('2d'); x.drawImage(shot, 0, 0, prev.width, prev.height);
+  if (shotBox) { x.strokeStyle = '#3d8bff'; x.lineWidth = 3; x.strokeRect(shotBox.x * sc, shotBox.y * sc, shotBox.size * sc, shotBox.size * sc); }
+  prev.dataset.sc = sc;
+}
+async function handleShot(file, mode) {
+  const c = await loadImage(file); if (!c) return;
+  shot = c; await new Promise(r => setTimeout(r, 20));
+  const box = V.detect(c);
+  if (!box) { shotBox = null; drawPreview(); shotMsg('I couldn\u2019t find a chessboard in that image. Drag a square over the board in the preview, or crop the screenshot closer to the board.', true); return; }
+  shotBox = box; drawPreview();
+  if (mode === 'teach') teach(); else readShot();
+}
+function teach() {
+  const r = V.calibrate(shot, shotBox);
+  if (!r.ok) { shotMsg(r.msg, true); return; }
+  try { localStorage.setItem('cc-cal', JSON.stringify(V.exportCal())); } catch (e) {}
+  shotMsg('Learned your board style. Now upload a screenshot of your game.');
+  renderCal();
+}
+function renderCal() { $('calstate').textContent = V.isCalibrated() ? 'Board style learned. Readings use your site\u2019s pieces.' : 'Not taught yet: it uses common piece styles.'; $('calclear').hidden = !V.isCalibrated(); }
+$('calclear').addEventListener('click', () => { V.importCal(null); try { localStorage.removeItem('cc-cal'); } catch (e) {} renderCal(); });
+function readShot() {
+  const r = V.read(shot, shotBox);
+  let board = r.board.map(p => p ? (p.color === 'w' ? 0 : 8) | ' PNBRQK'.indexOf(p.type) : 0);
+  if (r.flipped) board = board.reverse();
+  editing = { board, palette: 0 };
+  // guess who is playing: the side at the bottom of the screenshot
+  S.flip = r.flipped; S.user = r.flipped ? 1 : 0;
+  editState.turn = S.user;
+  showEditor(true);
+  shotMsg(`Found the board and ${r.pieces} pieces. Check it matches your screen, tap any square to fix it, then tap Analyse.`);
+  resetJobs(); renderBoard(); renderCoach();
+  setTab('shot');
+}
+const editState = { turn: 0, palette: 'wK' };
+function showEditor(on) {
+  $('editor').hidden = !on;
+  document.body.classList.toggle('editing', on);
+  if (on) renderPalette();
+}
+function renderPalette() {
+  const keys = ['wK', 'wQ', 'wR', 'wB', 'wN', 'wP', 'bK', 'bQ', 'bR', 'bB', 'bN', 'bP', 'x'];
+  $('palette').innerHTML = keys.map(k => `<button type="button" data-pal="${k}" aria-pressed="${editState.palette === k}" aria-label="${k === 'x' ? 'Empty square' : (k[0] === 'w' ? 'White ' : 'Black ') + NAMES[' PNBRQK'.indexOf(k[1])]}">${k === 'x' ? '<span>Clear</span>' : `<img alt="" src="${PIECES[k[0] + ' ' + k[1]] || PIECES[k[0] + ' ' + k[1]]}">`}</button>`).join('');
+  document.querySelectorAll('[data-turn]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.turn === editState.turn)));
+}
+$('palette').addEventListener('click', e => { const b = e.target.closest('[data-pal]'); if (!b) return; editState.palette = b.dataset.pal; renderPalette(); });
+document.querySelectorAll('[data-turn]').forEach(b => b.addEventListener('click', () => { editState.turn = +b.dataset.turn; renderPalette(); }));
+function editSquare(s) {
+  const i = (7 - (s >> 4)) * 8 + (s & 7), k = editState.palette;
+  const v = k === 'x' ? 0 : (k[0] === 'w' ? 0 : 8) | ' PNBRQK'.indexOf(k[1]);
+  editing.board[i] = editing.board[i] === v ? 0 : v;
+  renderBoard();
+}
+$('edflip').addEventListener('click', () => { editing.board.reverse(); renderBoard(); });
+$('edcancel').addEventListener('click', () => { editing = null; showEditor(false); rebuild(); afterChange(); });
+$('edclear').addEventListener('click', () => { editing.board.fill(0); renderBoard(); });
+$('edstart').addEventListener('click', () => { const p = new E.Pos(); editing.board = []; for (let r = 7; r >= 0; r--) for (let f = 0; f < 8; f++) editing.board.push(p.b[r * 16 + f]); renderBoard(); });
+$('edgo').addEventListener('click', () => {
+  const b = editing.board; let fen = '';
+  for (let r = 0; r < 8; r++) { let e = 0; for (let f = 0; f < 8; f++) { const p = b[r * 8 + f]; if (!p) { e++; continue; } if (e) { fen += e; e = 0; } const l = ' PNBRQK'[p & 7]; fen += p & 8 ? l.toLowerCase() : l; } if (e) fen += e; if (r < 7) fen += '/'; }
+  const has = (i, p) => b[i] === p;
+  let cr = (has(60, 6) && has(63, 4) ? 'K' : '') + (has(60, 6) && has(56, 4) ? 'Q' : '') + (has(4, 14) && has(7, 12) ? 'k' : '') + (has(4, 14) && has(0, 12) ? 'q' : '');
+  fen += ` ${editState.turn ? 'b' : 'w'} ${cr || '-'} - 0 1`;
+  let p;
+  try { p = new E.Pos(fen); } catch (e) { shotMsg('Each side needs exactly one king. Fix the board and try again.', true); return; }
+  const kings = b.filter(x => x === 6).length + b.filter(x => x === 14).length;
+  if (kings !== 2) { shotMsg('Each side needs exactly one king. Fix the board and try again.', true); return; }
+  if (p.inCheck(p.side ^ 1)) { shotMsg(`That can\u2019t be right: ${editState.turn ? 'White' : 'Black'} is in check but it\u2019s not their turn. Check whose turn it is.`, true); return; }
+  editing = null; showEditor(false);
+  S.mode = 'free'; S.drill = null; S.demo = null; S.user = editState.turn; S.flip = editState.turn === 1;
+  document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mode === 'free')));
+  $('playopts').hidden = true;
+  resetJobs(); S.start = fen; S.moves = []; rebuild();
+  setTab('play'); afterChange();
+  boardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+$('shotfile').addEventListener('change', e => { handleShot(e.target.files[0], 'read'); e.target.value = ''; });
+$('teachfile').addEventListener('change', e => { handleShot(e.target.files[0], 'teach'); e.target.value = ''; });
+document.addEventListener('paste', e => {
+  const it = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+  if (it) { e.preventDefault(); setTab('shot'); handleShot(it.getAsFile(), 'read'); }
+});
+const drop = $('drop');
+['dragover', 'dragenter'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) handleShot(f, 'read'); });
+// drag a box on the preview by hand
+let dragStart = null;
+prev.addEventListener('pointerdown', e => { const r = prev.getBoundingClientRect(); dragStart = [e.clientX - r.left, e.clientY - r.top]; prev.setPointerCapture(e.pointerId); });
+prev.addEventListener('pointermove', e => {
+  if (!dragStart) return; const r = prev.getBoundingClientRect(), sc = +prev.dataset.sc * (prev.width / r.width);
+  const x = e.clientX - r.left, y = e.clientY - r.top, s = Math.max(Math.abs(x - dragStart[0]), Math.abs(y - dragStart[1]));
+  const k = prev.width / r.width;
+  shotBox = { x: Math.min(x, dragStart[0]) * k / +prev.dataset.sc, y: Math.min(y, dragStart[1]) * k / +prev.dataset.sc, size: s * k / +prev.dataset.sc }; void sc;
+  drawPreview();
+});
+prev.addEventListener('pointerup', () => { if (!dragStart) return; dragStart = null; if (shotBox && shotBox.size > 40) readShot(); });
+
+
+// ================= live screen watching =================
+const live = { stream: null, video: null, timer: 0, box: null, last: '', stable: 0, bad: 0, busy: false, applied: '' };
+function liveMsg(t, bad) { const el = $('livemsg'); el.textContent = t; el.classList.toggle('bad', !!bad); }
+function boardKey(board) { return board.join(','); }
+function posBoard(p) { const out = []; for (let r = 7; r >= 0; r--) for (let f = 0; f < 8; f++) out.push(p.b[r * 16 + f]); return out; }
+async function startLive() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { liveMsg('This browser can\u2019t share the screen here. Open the downloaded Chess coach file in Chrome or Edge on your computer.', true); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false }); }
+  catch (e) {
+    if (e && e.name === 'NotAllowedError' && /permission|policy|denied by system/i.test(e.message || '') && !/user/i.test(e.message || '')) liveMsg('Screen sharing is blocked inside this page. Open the downloaded Chess coach file in Chrome or Edge on your computer.', true);
+    else liveMsg(e && e.name === 'NotAllowedError' ? 'Screen sharing was cancelled or blocked. If you are viewing this inside Claude, open the downloaded file in Chrome or Edge instead.' : 'Couldn\u2019t start screen sharing: ' + (e && e.message || e), true);
+    return;
+  }
+  live.stream = stream; live.box = null; live.last = ''; live.stable = 0; live.bad = 0; live.applied = '';
+  const v = live.video = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = stream; await v.play().catch(() => {});
+  stream.getVideoTracks()[0].addEventListener('ended', stopLive);
+  $('livestart').hidden = true; $('livestop').hidden = false;
+  liveMsg('Watching. Looking for the board\u2026');
+  S.mode = 'live'; S.drill = null; S.demo = null;
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  $('playopts').hidden = true;
+  live.timer = setInterval(liveTick, 900);
+}
+function stopLive() {
+  clearInterval(live.timer); live.timer = 0;
+  if (live.stream) live.stream.getTracks().forEach(t => t.stop());
+  live.stream = null; live.video = null;
+  $('livestart').hidden = false; $('livestop').hidden = true;
+  liveMsg('Stopped watching.');
+}
+function frameCanvas() {
+  const v = live.video; if (!v || !v.videoWidth) return null;
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0); return c;
+}
+function liveTick() {
+  if (live.busy || !live.video) return;
+  live.busy = true;
+  try {
+    const c = frameCanvas(); if (!c) return;
+    if (!live.box) {
+      const b = V.detect(c);
+      if (!b) { liveMsg('Can\u2019t see a chessboard yet. Share the window or tab that shows your game, with the whole board visible.', true); return; }
+      live.box = b;
+    }
+    const r = V.read(c, live.box);
+    let board = r.board.map(p => p ? (p.color === 'w' ? 0 : 8) | ' PNBRQK'.indexOf(p.type) : 0);
+    const kings = board.filter(x => x === 6).length === 1 && board.filter(x => x === 14).length === 1;
+    if (!kings) { if (++live.bad >= 3) { live.box = null; live.bad = 0; } liveMsg('Board is partly hidden or moving. Keep the whole board visible.', true); return; }
+    live.bad = 0;
+    if (r.flipped) board = board.reverse();
+    const k = boardKey(board);
+    if (k !== live.last) { live.last = k; live.stable = 1; return; }
+    if (++live.stable < 2 || k === live.applied) return; // wait for the same reading twice (pieces stop moving)
+    live.applied = k;
+    applyLiveBoard(board, r.flipped);
+  } finally { live.busy = false; }
+}
+function applyLiveBoard(board, flipped) {
+  const user = flipped ? 1 : 0;
+  const cur = boardKey(posBoard(pos));
+  if (S.mode === 'live' && S.user === user && cur === boardKey(board)) { liveMsg('Watching your game. Board matches.'); return; }
+  // try to explain the change with one or two legal moves from the current position
+  if (S.mode === 'live' && S.user === user) {
+    const target = boardKey(board);
+    for (const m1 of pos.legal()) {
+      pos.make(m1);
+      if (boardKey(posBoard(pos)) === target) { const u = pos.uci(m1); pos.unmake(); resetJobs(); S.moves.push(u); rebuild(); afterChange(); liveMsg('Watching your game. Saw a new move.'); return; }
+      for (const m2 of pos.legal()) {
+        pos.make(m2);
+        if (boardKey(posBoard(pos)) === target) { const u2 = pos.uci(m2); pos.unmake(); const u1 = pos.uci(m1); pos.unmake(); resetJobs(); S.moves.push(u1, u2); rebuild(); afterChange(); liveMsg('Watching your game. Saw two new moves.'); return; }
+        pos.unmake();
+      }
+      pos.unmake();
+    }
+  }
+  // otherwise start fresh from this position; guess whose turn it is
+  let turn = user;
+  if (S.mode === 'live' && S.user === user) {
+    // whoever's pieces changed made the last move
+    const before = posBoard(pos); let wc = 0, bc = 0;
+    for (let i = 0; i < 64; i++) { if (before[i] !== board[i]) { const a = before[i], b = board[i]; if ((a && !(a & 8)) || (b && !(b & 8))) wc++; if ((a && (a & 8)) || (b && (b & 8))) bc++; } }
+    if (wc && !bc) turn = 1; else if (bc && !wc) turn = 0;
+  }
+  const fen = boardToFen(board, turn);
+  let p; try { p = new E.Pos(fen); } catch (e) { return; }
+  if (p.inCheck(turn ^ 1)) { turn ^= 1; }
+  resetJobs(); S.mode = 'live'; S.user = user; S.flip = flipped; S.start = boardToFen(board, turn); S.moves = []; rebuild(); afterChange();
+  liveMsg(`Watching your game. You are ${user ? 'Black' : 'White'}. If the turn is wrong, use the buttons below.`);
+}
+function boardToFen(b, turn) {
+  let fen = '';
+  for (let r = 0; r < 8; r++) { let e = 0; for (let f = 0; f < 8; f++) { const p = b[r * 8 + f]; if (!p) { e++; continue; } if (e) { fen += e; e = 0; } const l = ' PNBRQK'[p & 7]; fen += p & 8 ? l.toLowerCase() : l; } if (e) fen += e; if (r < 7) fen += '/'; }
+  const has = (i, p) => b[i] === p;
+  const cr = (has(60, 6) && has(63, 4) ? 'K' : '') + (has(60, 6) && has(56, 4) ? 'Q' : '') + (has(4, 14) && has(7, 12) ? 'k' : '') + (has(4, 14) && has(0, 12) ? 'q' : '');
+  return fen + ` ${turn ? 'b' : 'w'} ${cr || '-'} - 0 1`;
+}
+$('livestart').addEventListener('click', startLive);
+$('livestop').addEventListener('click', stopLive);
+$('liveturn').addEventListener('click', () => {
+  if (S.mode !== 'live') return;
+  const b = posBoard(pos); const turn = pos.side ^ 1; const fen = boardToFen(b, turn);
+  try { const p = new E.Pos(fen); if (p.inCheck(turn ^ 1)) { liveMsg('It can\u2019t be that side\u2019s turn: the other king is in check.', true); return; } } catch (e) { return; }
+  resetJobs(); S.start = fen; S.moves = []; rebuild(); afterChange();
+});
+$('liverelocate').addEventListener('click', () => { live.box = null; live.last = ''; live.applied = ''; liveMsg('Looking for the board again\u2026'); });
+
+// ================= game review & pattern profile =================
+const CATS = {
+  hang: { name: 'Left a piece undefended', tip: 'Before you let go of a piece, check: can it be taken for free? Watch the coach\u2019s "Watch out" box while you practise.' },
+  tactic: { name: 'Missed a tactic that wins material', tip: 'Every move, scan checks, captures and threats for yourself first. Forks and free pieces hide there.' },
+  missmate: { name: 'Missed a checkmate', tip: 'When the enemy king is exposed, look at every check before anything else. Practise the patterns in the Checkmates tab.', drill: 'back' },
+  intomate: { name: 'Walked into checkmate', tip: 'Give your king an escape square (a pawn move like h3) and always ask what checks your opponent has.' },
+  threat: { name: 'Ignored the opponent\u2019s threat', tip: 'After every opponent move, ask "what does it attack now?" before making your plan.' },
+  position: { name: 'Slow or weakening move', tip: 'Follow the opening rules (center, develop, castle) and improve your least active piece.' }
+};
+const PHASES = { opening: 'Opening', middle: 'Middlegame', end: 'Endgame' };
+const review = { running: false, gen: 0, result: null };
+function winPct(cpv) { return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cpv)) - 1); }
+function parseGame(text) {
+  let start = E.START;
+  const fenTag = text.match(/\[FEN\s+"([^"]+)"\]/i); if (fenTag) start = fenTag[1];
+  const tags = {}; text.replace(/\[(\w+)\s+"([^"]*)"\]/g, (_, k, v) => { tags[k] = v; return ''; });
+  let body = text.replace(/\[[^\]]*\]/g, ' ').replace(/\{[^}]*\}/g, ' ').replace(/;[^\n]*/g, ' ');
+  let prevLen; do { prevLen = body.length; body = body.replace(/\([^()]*\)/g, ' '); } while (body.length !== prevLen);
+  body = body.replace(/\$\d+/g, ' ').replace(/\d+\.(\.\.)?/g, ' ').replace(/(1-0|0-1|1\/2-1\/2|\*)\s*$/, ' ');
+  const toks = body.split(/\s+/).filter(Boolean);
+  const p = new E.Pos(start); const moves = [];
+  const norm = s => s.replace(/[+#!?]/g, '').replace(/0/g, 'O').replace(/=/, '');
+  for (const t of toks) {
+    if (/^(1-0|0-1|1\/2-1\/2|\*)$/.test(t)) break;
+    let m = p.legal().find(m => norm(p.san(m)) === norm(t));
+    if (!m && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(t)) m = p.fromUci(t);
+    if (!m) return { error: `Couldn\u2019t read the move "${t}" (move ${p.full}).`, start, moves, tags };
+    moves.push(p.uci(m)); p.make(m);
+  }
+  if (!moves.length) return { error: 'No moves found. Paste the game\u2019s PGN or a list like "1. e4 e5 2. Nf3 Nc6".', start, moves, tags };
+  return { start, moves, tags };
+}
+function rKey(start, moves, n) { return start + '|' + moves.slice(0, n).join(' '); }
+function analyseLine(start, moves, onDone) {
+  const g = ++review.gen; review.running = true;
+  const total = moves.length + 1; let done = 0;
+  const step = n => {
+    if (g !== review.gen) return;
+    if (n > moves.length) { review.running = false; onDone(); return; }
+    const k = rKey(start, moves, n);
+    const tick = () => { done++; reviewProgress(done / total); step(n + 1); };
+    if (cache.has(k) && cache.get(k).best !== undefined) { tick(); return; }
+    const p = new E.Pos(start); for (const u of moves.slice(0, n)) p.make(p.fromUci(u));
+    const st = p.status();
+    if (st) { cache.set(k, { score: st === 'checkmate' ? -E.MATE : 0, best: '', pv: [], over: st }); tick(); return; }
+    jobs.push({ id: ++jobId, job: 'analyze', start, moves: moves.slice(0, n), time: 350, cb: r => { if (g !== review.gen) return; cache.set(k, r); tick(); } });
+    runNext();
+  };
+  step(0);
+}
+function classify(start, moves, n) {
+  const before = cache.get(rKey(start, moves, n - 1)), after = cache.get(rKey(start, moves, n));
+  if (!before || !after) return null;
+  const p = new E.Pos(start); for (const u of moves.slice(0, n - 1)) p.make(p.fromUci(u));
+  const m = p.fromUci(moves[n - 1]); if (!m) return null;
+  const san = p.san(m), bestM = before.best ? p.fromUci(before.best) : 0, bestSan = bestM ? p.san(bestM) : '';
+  const played = after.over === 'checkmate' ? E.MATE : -after.score;
+  const loss = Math.max(0, cp(before.score) - cp(played));
+  const bm = E.mateIn(before.score), pm = E.mateIn(played);
+  let label = 'Good', cat = '';
+  if (after.over === 'checkmate' || moves[n - 1] === before.best || loss <= 15) label = 'Best';
+  else if (bm > 0 && pm <= 0) { label = 'Missed mate'; cat = 'missmate'; }
+  else if (loss <= 50) label = 'Good';
+  else if (loss <= 120) label = 'Inaccuracy';
+  else if (loss <= 300) label = 'Mistake';
+  else label = 'Blunder';
+  if (!cat && (label === 'Mistake' || label === 'Blunder')) {
+    if (pm < 0) cat = 'intomate';
+    else {
+      const q = new E.Pos(start); for (const u of moves.slice(0, n)) q.make(q.fromUci(u));
+      const rm = after.best ? q.fromUci(after.best) : 0;
+      const capVal = rm && (E.mFlag(rm) & 1) ? E.VAL[(E.mFlag(rm) & 2) ? 1 : q.b[E.mTo(rm)] & 7] : 0;
+      const bestWhy = bestM ? E.explain(p, bestM).join(' ') : '';
+      if (capVal >= 300 && loss >= 150) cat = 'hang';
+      else if (/Wins the|Fork|winning material/.test(bestWhy)) cat = 'tactic';
+      else if (before.threat && cp(before.threat.score) >= 250) cat = 'threat';
+      else if (capVal >= 100) cat = 'hang';
+      else cat = 'position';
+    }
+  }
+  // phase
+  let npm = 0; for (let s = 0; s < 128; s++) { if (s & 0x88) { s += 7; continue; } const t = p.b[s] & 7; if (t > 1 && t < 6) npm += E.VAL[t]; }
+  const phase = npm <= 2600 ? 'end' : p.full <= 12 ? 'opening' : 'middle';
+  const acc = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * Math.max(0, winPct(cp(before.score)) - winPct(cp(played)))) - 3.1669));
+  return { n, side: p.side, san, bestSan, label, cat, phase, loss, acc, move: p.full };
+}
+function summarise(start, moves, color) {
+  const items = []; for (let n = 1; n <= moves.length; n++) { const c = classify(start, moves, n); if (c && c.side === color) items.push(c); }
+  const counts = { Best: 0, Good: 0, Inaccuracy: 0, Mistake: 0, Blunder: 0, 'Missed mate': 0 };
+  const cats = {}, phases = { opening: 0, middle: 0, end: 0 }, phaseMoves = { opening: 0, middle: 0, end: 0 };
+  for (const c of items) { counts[c.label]++; phaseMoves[c.phase]++; if (c.cat) { cats[c.cat] = (cats[c.cat] || 0) + 1; phases[c.phase]++; } }
+  const accuracy = items.length ? Math.round(items.reduce((a, c) => a + c.acc, 0) / items.length) : 0;
+  const p = new E.Pos(start); const open = []; for (const u of moves.slice(0, 6)) { const m = p.fromUci(u); open.push(p.san(m)); p.make(m); }
+  const fin = new E.Pos(start); for (const u of moves) fin.make(fin.fromUci(u));
+  const st = fin.status(); const result = st === 'checkmate' ? (fin.side === color ? 'Lost by checkmate' : 'Won by checkmate') : st ? 'Draw' : '';
+  return { date: new Date().toLocaleDateString(), color, plies: moves.length, accuracy, counts, cats, phases, phaseMoves, opening: open.join(' '), result, items, start, moves };
+}
+function loadReviews() { try { return JSON.parse(localStorage.getItem('cc-reviews') || '[]'); } catch (e) { return []; } }
+function saveReview(r) {
+  const list = loadReviews(); const slim = { ...r, items: r.items.filter(c => c.cat).map(c => ({ n: c.n, san: c.san, bestSan: c.bestSan, label: c.label, cat: c.cat, phase: c.phase, move: c.move })) };
+  list.unshift(slim); try { localStorage.setItem('cc-reviews', JSON.stringify(list.slice(0, 60))); } catch (e) {}
+}
+function reviewProgress(f) { const el = $('revprog'); el.hidden = f >= 1; $('revbar').style.width = Math.round(f * 100) + '%'; $('revpct').textContent = `Analysing every move\u2026 ${Math.round(f * 100)}%`; }
+function startReview(start, moves, color) {
+  if (review.running) return;
+  if (!moves.length) { $('revmsg').textContent = 'There are no moves to review yet.'; return; }
+  $('revmsg').textContent = ''; $('revout').innerHTML = ''; reviewProgress(0);
+  analyseLine(start, moves, () => {
+    const r = summarise(start, moves, color); review.result = r; saveReview(r);
+    renderReview(r); renderPatterns();
+  });
+}
+function bars(obj, labels, tone) {
+  const max = Math.max(1, ...Object.values(obj));
+  return Object.keys(labels).filter(k => obj[k]).map(k => `<div class="bar"><span>${esc(labels[k])}</span><i style="width:${Math.round(obj[k] / max * 100)}%" class="${tone || ''}"></i><b>${obj[k]}</b></div>`).join('') || '<p class="muted">None. Nice.</p>';
+}
+function renderReview(r) {
+  const key = r.items.filter(c => c.cat).sort((a, b) => b.loss - a.loss).slice(0, 6);
+  const cnt = r.counts;
+  $('revout').innerHTML = `<section class="card"><div class="revhead"><div><span class="lbl">Your accuracy</span><p class="acc">${r.accuracy}%</p></div><div class="muted">${r.color ? 'Black' : 'White'} · ${Math.ceil(r.plies / 2)} moves${r.result ? ' · ' + esc(r.result) : ''}<br>${esc(r.opening)}</div></div>
+    <div class="chips">${['Best', 'Good', 'Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].map(k => `<span class="chip c-${k.replace(' ', '')}"><b>${cnt[k]}</b> ${k}</span>`).join('')}</div></section>
+    <section class="card"><h3>Key moments</h3>${key.length ? `<ul class="moments">${key.map(c => `<li><button type="button" data-moment="${c.n}"><span class="lab c-${c.label.replace(' ', '')}">${esc(c.label)}</span> ${c.move}${c.side ? '\u2026' : '.'} ${esc(c.san)}<span class="muted"> · better ${esc(c.bestSan)} · ${esc(CATS[c.cat].name.toLowerCase())}</span></button></li>`).join('')}</ul><p class="small">Tap a moment to see the position before it, with the coach\u2019s move.</p>` : '<p class="muted">No mistakes worth showing. Well played.</p>'}</section>`;
+}
+$('revout').addEventListener('click', e => {
+  const b = e.target.closest('[data-moment]'); if (!b || !review.result) return;
+  const n = +b.dataset.moment, r = review.result;
+  resetJobs(); editing = null; showEditor(false);
+  S.mode = 'free'; S.drill = null; S.demo = null; S.start = r.start; S.moves = r.moves.slice(0, n - 1); S.user = r.color; S.flip = r.color === 1;
+  document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mode === 'free')));
+  $('playopts').hidden = true; rebuild(); setTab('play'); afterChange();
+  boardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+function renderPatterns() {
+  const list = loadReviews();
+  if (!list.length) { $('patternsout').innerHTML = '<p class="muted">Review a game to start building your profile. After a few games you\u2019ll see which mistakes you repeat.</p>'; return; }
+  const cats = {}, phases = { opening: 0, middle: 0, end: 0 }, counts = { Blunder: 0, Mistake: 0, 'Missed mate': 0 };
+  let acc = 0;
+  for (const g of list) { acc += g.accuracy; for (const k in g.cats) cats[k] = (cats[k] || 0) + g.cats[k]; for (const k in g.phases) phases[k] += g.phases[k]; for (const k in counts) counts[k] += g.counts[k] || 0; }
+  const n = list.length, top = Object.keys(cats).sort((a, b) => cats[b] - cats[a]);
+  const worstPhase = Object.keys(phases).sort((a, b) => phases[b] - phases[a])[0];
+  const trend = list.slice(0, 10).reverse().map(g => g.accuracy);
+  $('patternsout').innerHTML = `<section class="card"><div class="stats"><div><p class="acc">${Math.round(acc / n)}%</p><span class="lbl">average accuracy</span></div><div><p class="acc">${(counts.Blunder / n).toFixed(1)}</p><span class="lbl">blunders per game</span></div><div><p class="acc">${n}</p><span class="lbl">games reviewed</span></div></div>
+    ${trend.length > 1 ? `<div class="trend" aria-label="Accuracy in your last games">${trend.map(a => `<i style="height:${Math.max(6, a)}%" title="${a}%"></i>`).join('')}</div><p class="small">Accuracy in your last ${trend.length} reviewed games, oldest first.</p>` : ''}</section>
+    <section class="card"><h3>Mistakes you repeat</h3>${bars(cats, Object.fromEntries(Object.entries(CATS).map(([k, v]) => [k, v.name])), 'badbar')}</section>
+    <section class="card"><h3>Where they happen</h3>${bars(phases, PHASES)}</section>
+    ${top.length ? `<section class="card sug"><span class="lbl">What to work on</span><ol class="todo">${top.slice(0, 3).map(k => `<li><strong>${esc(CATS[k].name)}.</strong> ${esc(CATS[k].tip)}</li>`).join('')}${phases[worstPhase] ? `<li><strong>Your ${PHASES[worstPhase].toLowerCase()} needs the most care.</strong> ${worstPhase === 'opening' ? 'Read the opening rules in Learn and watch the traps in Checkmates.' : worstPhase === 'end' ? 'Practise the endgame drills until mating with a rook or queen is automatic.' : 'Slow down in complicated positions and check every capture before you move.'}</li>` : ''}</ol></section>` : ''}
+    <button type="button" id="clearrev">Clear my history</button>`;
+}
+$('patternsout').addEventListener('click', e => { if (e.target.id === 'clearrev') { try { localStorage.removeItem('cc-reviews'); } catch (er) {} renderPatterns(); } });
+document.querySelectorAll('[data-revcolor]').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('[data-revcolor]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); }));
+const revColor = () => +(document.querySelector('[data-revcolor][aria-pressed=true]')?.dataset.revcolor || 0);
+$('revpaste').addEventListener('click', () => {
+  const g = parseGame($('pgn').value || '');
+  if (g.error) { $('revmsg').textContent = g.error; return; }
+  startReview(g.start, g.moves, revColor());
+});
+$('revboard').addEventListener('click', () => {
+  const color = S.mode === 'free' ? revColor() : S.user;
+  startReview(S.start, S.moves.slice(), color);
+});
+renderPatterns();
+
+// ================= boot =================
+function start(d) {
+  try { const c = JSON.parse(localStorage.getItem('cc-cal') || 'null'); if (c) V.importCal(c); } catch (e) {}
+  restore(d && d.start ? d : null);
+  spawn();
+  $('level').value = S.level; $('hints').checked = S.hints;
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === S.mode)));
+  document.querySelectorAll('[data-color]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.color === S.user)));
+  $('playopts').hidden = S.mode !== 'play';
+  renderLibrary(); renderCal(); setTab(S.tab || 'play');
+  if (S.mode === 'demo' && S.demo) demoGo(S.demoStep || 0); else afterChange();
+  window.claude?.hot?.snapshot?.(() => save());
+}
+if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
+window.__cc = { applyLiveBoard, live, S, E, V, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
+}

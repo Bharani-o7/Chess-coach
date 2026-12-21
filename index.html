@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess coach</title>
+<meta name="claude:search" content="A chess coach you play on a wooden board. It can watch a shared game window live. It suggests the best move with plain-language reasons, grades each of your moves, warns about threats and shows forced checkmates. Upload a screenshot of a game and it reads the position and tells you the next move. Reviews your games for accuracy and recurring mistakes. Includes a checkmate pattern library, fast traps and endgame drills, like a personal chess tutor or analysis board.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <h1>Chess coach</h1>
+  <p>Play, ask for the best move, or upload a screenshot of your game. The coach explains every idea in plain words and shows you the way to checkmate.</p>
+</header>
+<main>
+  <div>
+    <div class="boardwrap">
+      <div id="evalbar" title="Who is better"><div id="evalfill"></div><span id="evaltxt"></span></div>
+      <div class="bframe">
+        <div id="board" role="grid" aria-label="Chess board"></div>
+        <svg id="arrows" viewBox="0 0 8 8" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div id="promo" hidden></div>
+      </div>
+    </div>
+    <div class="controls">
+      <button type="button" id="undo">Undo</button>
+      <button type="button" id="flip">Flip board</button>
+      <button type="button" id="new">Restart</button>
+    </div>
+    <div id="moves" aria-live="polite"></div>
+  </div>
+
+  <div>
+    <div role="tablist" aria-label="Coach sections">
+      <button type="button" role="tab" data-tab="play" aria-selected="true">Coach</button>
+      <button type="button" role="tab" data-tab="shot" aria-selected="false">Screenshot</button>
+      <button type="button" role="tab" data-tab="mates" aria-selected="false">Checkmates</button>
+      <button type="button" role="tab" data-tab="games" aria-selected="false">My games</button>
+      <button type="button" role="tab" data-tab="learn" aria-selected="false">Learn</button>
+    </div>
+
+    <div class="panel" id="p-play">
+      <div class="seg" aria-label="Mode">
+        <button type="button" data-mode="play" aria-pressed="true">Play the computer</button>
+        <button type="button" data-mode="free" aria-pressed="false">Enter a game (both sides)</button>
+      </div>
+      <div id="playopts">
+        <div class="opts">
+          <div><span class="small">You play</span>
+            <div class="seg" style="margin:4px 0 0"><button type="button" data-color="0" aria-pressed="true">White</button><button type="button" data-color="1" aria-pressed="false">Black</button></div>
+          </div>
+          <label for="level">Computer strength
+            <select id="level"><option value="0">Beginner</option><option value="1" selected>Casual</option><option value="2">Club</option><option value="3">Strong</option></select>
+          </label>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="hints" checked> Show the coach's suggested move</label>
+      <p id="status" aria-live="polite"></p>
+      <div id="coach" aria-live="polite"></div>
+    </div>
+
+    <div class="panel" id="p-shot" hidden>
+      <section class="card livecard">
+        <h3>Live: watch my game window</h3>
+        <p class="small">Share the browser tab or window where your game is. Every second the coach reads the board, follows the moves and shows the best move whenever it is your turn. Put this window beside your game.</p>
+        <div class="seg"><button type="button" id="livestart" class="primary">Share my game screen</button><button type="button" id="livestop" hidden>Stop watching</button></div>
+        <div class="seg"><button type="button" id="liveturn">Switch whose turn it is</button><button type="button" id="liverelocate">Find the board again</button></div>
+        <p id="livemsg" class="small" aria-live="polite"></p>
+        <p class="small">Live sharing works when this file is opened in Chrome or Edge on a computer. Inside the Claude app, use a screenshot instead.</p>
+      </section>
+      <div id="drop">
+        <p><strong>Upload a screenshot of your game</strong></p>
+        <label class="filebtn">Choose screenshot<input type="file" id="shotfile" accept="image/*"></label>
+        <p class="small">On a computer you can also paste (Ctrl/Cmd+V) or drop an image here. The coach finds the board, reads every piece, and then tells you the best next move and any checkmate.</p>
+      </div>
+      <p id="shotmsg" aria-live="polite"></p>
+      <canvas id="shotprev" hidden aria-label="Screenshot preview. Drag a square over the board if it was found in the wrong place."></canvas>
+      <div id="editor" hidden>
+        <h3>Check the board</h3>
+        <p class="small">Pick a piece below, then tap a square to place it (tap again to remove).</p>
+        <div id="palette"></div>
+        <p class="small">Whose turn is it?</p>
+        <div class="seg"><button type="button" data-turn="0">White to move</button><button type="button" data-turn="1">Black to move</button></div>
+        <div class="seg"><button type="button" id="edflip">Turn board around</button><button type="button" id="edstart">Start position</button><button type="button" id="edclear">Empty board</button></div>
+        <div class="seg"><button type="button" id="edcancel">Cancel</button><button type="button" id="edgo" class="primary">Analyse this position</button></div>
+      </div>
+      <section class="card">
+        <h3>Teach it your board style (once)</h3>
+        <p class="small">Readings are most accurate after this. Take a screenshot of a new game at the starting position on the site or app you use, and upload it here.</p>
+        <label class="filebtn alt">Upload starting position<input type="file" id="teachfile" accept="image/*"></label>
+        <p class="small" id="calstate"></p>
+        <button type="button" id="calclear" hidden>Forget learned style</button>
+      </section>
+    </div>
+
+    <div class="panel" id="p-mates" hidden>
+      <p class="muted">Every checkmate is a pattern. Learn them here, then spot them in your games. Each one opens on the board with the coach defending.</p>
+      <h2>Checkmate patterns</h2>
+      <div id="patterns"></div>
+      <h2>Surprise traps that end fast</h2>
+      <p class="muted">Short, sneaky lines from the opening that catch players who grab material without thinking.</p>
+      <div class="traps" id="traps"></div>
+      <h2>Finish a won game</h2>
+      <p class="muted">When you are a queen or rook up, you still have to deliver mate. Practise these until they are automatic.</p>
+      <div id="endings"></div>
+    </div>
+
+    <div class="panel" id="p-games" hidden>
+      <section class="card">
+        <h3>Review a game</h3>
+        <p class="small">Paste a game from chess.com or lichess (Share → PGN), or plain moves like "1. e4 e5 2. Nf3 Nc6".</p>
+        <label for="pgn" class="small">Game moves or PGN</label>
+        <textarea id="pgn" rows="5" placeholder="1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 ..."></textarea>
+        <p class="small">I played</p>
+        <div class="seg"><button type="button" data-revcolor="0" aria-pressed="true">White</button><button type="button" data-revcolor="1" aria-pressed="false">Black</button></div>
+        <div class="seg"><button type="button" id="revpaste" class="primary">Review pasted game</button><button type="button" id="revboard">Review the game on the board</button></div>
+        <div id="revprog" hidden><div class="prog"><i id="revbar"></i></div><p class="small" id="revpct"></p></div>
+        <p id="revmsg" class="warn" aria-live="polite"></p>
+      </section>
+      <div id="revout"></div>
+      <h2>Your patterns</h2>
+      <p class="muted">Built from every game you review here, kept in this browser.</p>
+      <div id="patternsout"></div>
+    </div>
+
+    <div class="panel learn" id="p-learn" hidden>
+      <section>
+        <h3>How the pieces move</h3>
+        <table><tbody id="piecetable"></tbody></table>
+      </section>
+      <section>
+        <h3>Before every move, ask</h3>
+        <ol>
+          <li><strong>What did my opponent just threaten?</strong> Look at what their last move attacks.</li>
+          <li><strong>Checks, captures, threats.</strong> List your forcing moves first. Checkmates hide among checks.</li>
+          <li><strong>Is my piece safe there?</strong> Count attackers and defenders on the square.</li>
+          <li><strong>Which piece is doing nothing?</strong> Improve your worst piece.</li>
+        </ol>
+      </section>
+      <section>
+        <h3>How strong players choose a move</h3>
+        <ol>
+          <li><strong>Read their move.</strong> What changed? What does it attack, and what did it stop defending?</li>
+          <li><strong>Forcing moves first.</strong> Check every check, capture and threat, for you and for them. Most tactics and mates are found here.</li>
+          <li><strong>Make a short list.</strong> Pick 2 or 3 candidate moves and calculate each one a few moves ahead. Don't fall in love with the first idea.</li>
+          <li><strong>Compare and choose.</strong> Which leaves you safer, more active, or ahead in material?</li>
+          <li><strong>Blunder-check.</strong> Before you touch the piece, imagine it moved: can they take something for free or check you?</li>
+          <li><strong>No tactics? Make a plan.</strong> Improve your worst piece, attack where you have more pieces, push pawns where you are stronger.</li>
+        </ol>
+        <p class="small">Tap "Think it through" under the coach's suggestion to see these steps done for your position.</p>
+      </section>
+      <section>
+        <h3>Opening rules of thumb</h3>
+        <ul>
+          <li>Control the center with pawns (e4, d4 or e5, d5).</li>
+          <li>Develop knights and bishops before moving the same piece twice.</li>
+          <li>Castle early to keep your king safe.</li>
+          <li>Don't bring the queen out too early; it gets chased.</li>
+          <li>Protect f2 (or f7 as Black): it is the weakest square at the start.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>How to go for checkmate</h3>
+        <ul>
+          <li><strong>Attack where the king lives.</strong> Bring more pieces to that side than your opponent has defending.</li>
+          <li><strong>Take away escape squares</strong> before you check. A check with no escape is mate.</li>
+          <li><strong>Sacrifice to open lines.</strong> Many mates start with giving up a piece to rip open the king's shelter (see Anastasia and Opera mate).</li>
+          <li><strong>Watch the back rank.</strong> If the king has no air, a rook or queen on the last rank can be mate.</li>
+          <li><strong>Up a lot of material?</strong> Trade pieces, push the enemy king to the edge, and avoid stalemate by always leaving it a move.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>Piece values</h3>
+        <p>Pawn 1 · Knight 3 · Bishop 3 · Rook 5 · Queen 9. The king is priceless. Trade when you are ahead; avoid trades when behind.</p>
+      </section>
+    </div>
+  </div>
+</main>
+<footer><p class="small">Piece artwork: Colin M.L. Burnett (GPLv2+). Engine and coach run entirely in this page.</p></footer>
+<script src="js/engine.js"></script>
+<script src="js/vision.js"></script>
+<script src="js/data.js"></script>
+<script>
+document.getElementById('piecetable').innerHTML = [
+  ['w K', 'King', 'One square in any direction. Never into check. Castling moves it two squares toward a rook.'],
+  ['w Q', 'Queen', 'Any distance in a straight line or diagonal. The strongest piece.'],
+  ['w R', 'Rook', 'Any distance straight up, down or sideways.'],
+  ['w B', 'Bishop', 'Any distance diagonally; stays on one colour forever.'],
+  ['w N', 'Knight', 'An L shape: two squares one way, one square sideways. The only piece that jumps.'],
+  ['w P', 'Pawn', 'Forward one (two on its first move), captures diagonally. Reaching the last rank it promotes, usually to a queen.']
+].map(([k, n, t]) => `<tr><td><img alt="" src="${PIECES[k]}"></td><td><strong>${n}</strong><br>${t}</td></tr>`).join('');
+</script>
+<script src="js/app.js"></script>
+</body>
+</html>
