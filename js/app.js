@@ -105,6 +105,7 @@ function restore(d) {
     Object.assign(S, d);
   }
   S.level = Math.max(0, Math.min(LEVELS.length - 1, S.level | 0));
+  if (S.mode === 'review') S.mode = 'free';
   try { rebuild(); } catch (e) { S.start = E.START; S.moves = []; rebuild(); }
 }
 
@@ -207,7 +208,7 @@ const waiters = [];
 function afterChange() {
   selected = -1; legalTargets = []; reveal = false;
   save(); renderBoard(); renderCoach(); renderMoves();
-  if (S.mode === 'demo' || editing) return;
+  if (S.mode === 'demo' || S.mode === 'review' || editing) return;
   const st = pos.status();
   // analyse the position (also gives feedback on the move just played)
   if (!st) ensureAnalysis();
@@ -344,7 +345,19 @@ function arrow(fromSq, toSq, color, w = 0.16) {
 }
 function drawArrows() {
   let svg = '';
-  if (!editing && S.mode !== 'demo') {
+  const bb = $('bigbadge'); bb.hidden = true;
+  if (S.mode === 'review' && RV.r) {
+    const c = RV.byN.get(S.moves.length);
+    if (c) {
+      if (c.best && c.best !== c.uci && c.label !== 'Best') svg += arrow(E.sqFrom(c.best.slice(0, 2)), E.sqFrom(c.best.slice(2, 4)), '#4fd36b');
+      const g = GRADE[c.label] || ['', c.label], i = sqToIdx(E.sqFrom(c.uci.slice(2, 4)));
+      bb.className = `rp-badge big g-${g[1]}`; bb.textContent = g[0];
+      const fr = bb.parentElement.getBoundingClientRect(), ar = arrowsEl.getBoundingClientRect(), q = ar.width / 8;
+      bb.style.left = `${ar.left - fr.left + ((i % 8) + 1) * q}px`; bb.style.top = `${ar.top - fr.top + ((i / 8) | 0) * q}px`;
+      bb.hidden = false; bb.style.animation = 'none'; void bb.offsetWidth; bb.style.animation = '';
+    }
+  }
+  if (!editing && S.mode !== 'demo' && S.mode !== 'review') {
     const a = cache.get(key());
     if (a && a.best && showSuggestion()) svg += arrow(E.sqFrom(a.best.slice(0, 2)), E.sqFrom(a.best.slice(2, 4)), 'var(--hint)');
   }
@@ -370,7 +383,7 @@ boardEl.addEventListener('click', e => {
   const el = e.target.closest('.sq'); if (!el) return;
   const s = +el.dataset.sq;
   if (editing) { editSquare(s); return; }
-  if (S.mode === 'demo' || pendingPromo) return;
+  if (S.mode === 'demo' || S.mode === 'review' || pendingPromo) return;
   if (pos.status()) return;
   if (thinking || pos.side === computerSide() || (S.mode === 'play' && S.ended)) return;
   const mv = legalTargets.filter(m => E.mTo(m) === s);
@@ -397,7 +410,7 @@ $('promo').addEventListener('click', e => {
 
 // ================= coach panel =================
 function showSuggestion() {
-  if (S.mode === 'demo') return false;
+  if (S.mode === 'demo' || S.mode === 'review') return false;
   if (S.mode === 'play') return false;
   if (pos.side === computerSide()) return false;
   if (S.mode === 'live') return true;
@@ -462,6 +475,7 @@ function renderCoach() {
   let status = '';
   if (editing) status = 'Fix any wrong squares, then analyse.';
   else if (S.mode === 'demo') status = '';
+  else if (S.mode === 'review') status = 'Replaying your game';
   else if (st === 'checkmate') status = `Checkmate. ${pos.side ? 'White' : 'Black'} wins.`;
   else if (st === 'stalemate') status = 'Stalemate: the side to move has no legal move but isn\u2019t in check. It\u2019s a draw.';
   else if (st) status = 'Draw (' + ({ insufficient: 'not enough material to mate', fifty: '50-move rule', repetition: 'threefold repetition' }[st]) + ').';
@@ -473,6 +487,9 @@ function renderCoach() {
   $('status').textContent = status;
 
   if (S.mode === 'demo') { renderDemo(); return; }
+  $('rvbar').hidden = S.mode !== 'review';
+  document.body.classList.toggle('reviewing', S.mode === 'review');
+  if (S.mode === 'review') { renderRV(); return; }
   if (editing) { $('coach').innerHTML = ''; return; }
 
   $('hintsrow').hidden = S.mode !== 'free';
@@ -595,6 +612,7 @@ function renderMoves() {
 
 // ================= controls =================
 function newGame(start = E.START) {
+  rvStop();
   resetJobs(); editing = null; S.fromShot = false; S.ended = false; postKey = ''; $('postgame').innerHTML = ''; S.start = start; S.moves = []; S.demo = null; rebuild();
   if (S.mode === 'play') S.flip = S.user === 1;
   showEditor(false); afterChange();
@@ -1092,9 +1110,9 @@ function renderReview(r, el = $('revout'), post = false) {
   const key = r.items.filter(c => c.cat).sort((a, b) => b.loss - a.loss).slice(0, 6);
   const cnt = r.counts;
   el.innerHTML = `${post ? postIntro(r) : ''}<section class="card"><div class="revhead"><div><span class="lbl">Your accuracy</span><p class="acc">${r.accuracy}%</p></div><div class="muted">${r.color ? 'Black' : 'White'} · ${Math.ceil(r.plies / 2)} moves${r.result ? ' · ' + esc(r.result) : ''}<br>${esc(r.opening)}</div></div>
-    <div class="chips">${['Best', 'Good', 'Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].map(k => `<span class="chip c-${k.replace(' ', '')}"><b>${cnt[k]}</b> ${k}</span>`).join('')}</div></section>${r.moves && r.items && r.items.length && r.items[0].uci ? '<section class="card replay"><h3>Replay your game</h3><div class="rp-wrap"></div></section>' : ''}
+    <div class="chips">${['Best', 'Good', 'Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].map(k => `<span class="chip c-${k.replace(' ', '')}"><b>${cnt[k]}</b> ${k}</span>`).join('')}</div></section>${!post && r.moves && r.items && r.items.length && r.items[0].uci ? '<section class="card"><button type="button" class="primary" data-bigreplay>\u25b6 Replay this game on the board</button></section>' : ''}
     <section class="card"><h3>Key moments</h3>${key.length ? `<ul class="moments">${key.map(c => `<li><button type="button" data-moment="${c.n}"><span class="lab c-${c.label.replace(' ', '')}">${esc(c.label)}</span> ${c.move}${c.side ? '\u2026' : '.'} ${esc(c.san)}<span class="muted"> · better ${esc(c.bestSan)} · ${esc(CATS[c.cat].name.toLowerCase())}</span>${c.why ? `<span class="why">${esc(c.why)}</span>` : ''}</button></li>`).join('')}</ul><p class="small">Tap a moment to go back to that position and see the coach\u2019s move explained.</p>` : '<p class="muted">No mistakes worth showing. Well played.</p>'}</section>${post ? lessons(r) + '<div class="row"><button type="button" id="again" class="primary">Play again</button></div>' : ''}`;
-  const rw = el.querySelector('.rp-wrap'); if (rw) mountReplay(rw, r);
+  el.querySelector('[data-bigreplay]')?.addEventListener('click', () => enterReview(r, 0));
 }
 // ---- animated replay of a reviewed game ----
 const GRADE = { Best: ['\u2605', 'Best'], Good: ['\u2713', 'Good'], Inaccuracy: ['?!', 'Inaccuracy'], Mistake: ['?', 'Mistake'], Blunder: ['??', 'Blunder'], 'Missed mate': ['#?', 'Missedmate'] };
@@ -1151,7 +1169,7 @@ function mountReplay(root, r) {
         badge.className = `rp-badge g-${g[1]}`; badge.textContent = g[0]; badge.style.left = `${(bx + 1) * 12.5}%`; badge.style.top = `${by * 12.5}%`;
         badge.hidden = false; badge.style.animation = 'none'; void badge.offsetWidth; badge.style.animation = '';
         if (c.best && c.best !== c.uci && c.label !== 'Best') arrows.innerHTML = arrowSvg(c.best, 'better');
-        html = `<p class="rp-move"><span class="lab c-${g[1]}">${esc(c.label)}</span> ${esc(label)}</p>${c.why ? `<p>${esc(c.why)}</p>` : c.label === 'Best' ? '<p class="muted">The move the coach would play.</p>' : c.label === 'Good' && c.bestSan ? `<p class="muted">Fine. ${esc(c.bestSan)} was slightly better.</p>` : ''}${arrows.innerHTML ? `<p class="small">Green arrow: the better move, ${esc(c.bestSan)}.</p>` : ''}`;
+        html = `<p class="rp-move"><span class="lab c-${g[1]}">${esc(c.label)}</span> ${esc(label)}</p>${c.why ? `<p>${esc(c.why)}</p>` : c.label === 'Best' ? '<p class="muted">The move the coach would play.</p>' : c.bestSan ? `<p class="muted">${c.label === 'Good' ? 'Fine.' : 'Not the best.'} ${esc(c.bestSan)} was ${c.label === 'Good' ? 'slightly ' : ''}better.</p>` : ''}${arrows.innerHTML ? `<p class="small">Green arrow: the better move, ${esc(c.bestSan)}.</p>` : ''}`;
       } else html = `<p class="rp-move"><span class="muted">Opponent</span> ${esc(label)}</p>`;
     }
     info.innerHTML = html;
@@ -1195,6 +1213,97 @@ function mountReplay(root, r) {
   graph.addEventListener('click', e => { if (e.target.closest('circle')) return; const rc = graph.getBoundingClientRect(); stop(); show(Math.round((e.clientX - rc.left) / rc.width * N)); });
   show(0);
 }
+// ---- replay a reviewed game on the big board ----
+const RV = { r: null, byN: new Map(), timer: null };
+function enterReview(r, n = 0) {
+  rvStop();
+  resetJobs(); editing = null; showEditor(false);
+  RV.r = r; RV.byN = new Map(r.items.map(c => [c.n, c]));
+  S.mode = 'review'; S.drill = null; S.demo = null; S.start = r.start; S.user = r.color; S.flip = r.color === 1;
+  S.moves = r.moves.slice(0, n);
+  document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', 'false'));
+  $('playopts').hidden = true;
+  rebuild(); setTab('play'); afterChange();
+  boardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function rvGo(n) {
+  const r = RV.r; if (!r) return;
+  n = Math.max(0, Math.min(r.moves.length, n));
+  S.moves = r.moves.slice(0, n); rebuild(); afterChange();
+}
+const rvIsStop = n => { const c = RV.byN.get(n); return c && ['Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].includes(c.label); };
+function rvStop() { clearInterval(RV.timer); RV.timer = null; const pb = $('rvbar').querySelector('[data-rvb=play]'); if (pb) pb.textContent = '\u25b6'; const b = $('coach').querySelector('[data-rv=play]'); if (b) b.textContent = '\u25b6 Play'; }
+function rvPlay() {
+  const r = RV.r; if (!r) return;
+  if (S.moves.length >= r.moves.length) rvGo(0);
+  const only = () => $('coach').querySelector('.rv-only')?.checked;
+  const tick = () => {
+    const n = S.moves.length;
+    if (n >= r.moves.length) { rvStop(); return; }
+    if (only()) { let k = n + 1; while (k < r.moves.length && !rvIsStop(k)) k++; if (k === n + 1) rvGo(k); else { S.moves = r.moves.slice(0, k - 1); rebuild(); rvGo(k); } rvStop(); return; }
+    if (RV.hold > 0) { RV.hold--; return; }
+    rvGo(n + 1); if (rvIsStop(n + 1)) RV.hold = 2; // linger on your mistakes so you can read why
+  };
+  RV.hold = 0;
+  RV.timer = setInterval(tick, 1000); tick();
+  const b = $('coach').querySelector('[data-rv=play]'); if (b && RV.timer) b.textContent = '\u23f8 Pause';
+  if (RV.timer) $('rvbar').querySelector('[data-rvb=play]').textContent = '\u23f8';
+}
+function renderRV() {
+  const r = RV.r, n = S.moves.length, c = RV.byN.get(n);
+  let info;
+  if (!n) info = '<p class="muted">Start position. Press Play to watch your game move by move.</p>';
+  else {
+    const p = new E.Pos(r.start); for (const u of r.moves.slice(0, n - 1)) p.make(p.fromUci(u)); const m = p.fromUci(r.moves[n - 1]);
+    const label = `${p.full}${p.side ? '\u2026' : '.'} ${m ? p.san(m) : ''}`;
+    if (c) {
+      const g = GRADE[c.label] || ['', c.label];
+      info = `<p class="rp-move"><span class="lab c-${g[1]}">${esc(c.label)}</span> ${esc(label)}</p>${c.why ? `<p>${esc(c.why)}</p>` : c.label === 'Best' ? '<p class="muted">The move the coach would play.</p>' : c.bestSan ? `<p class="muted">${c.label === 'Good' ? 'Fine.' : 'Not the best.'} ${esc(c.bestSan)} was ${c.label === 'Good' ? 'slightly ' : ''}better.</p>` : ''}${c.best && c.best !== c.uci && c.label !== 'Best' ? `<p class="small">Green arrow: the better move, ${esc(c.bestSan)}.</p>` : ''}`;
+    } else info = `<p class="rp-move"><span class="muted">Opponent</span> ${esc(label)}</p>`;
+  }
+  const p0 = new E.Pos(r.start);
+  const chips = r.moves.map((u, i) => { const m = p0.fromUci(u); const san = m ? p0.san(m) : u; const num = p0.side === 0 ? `${p0.full}.` : ''; const cc = RV.byN.get(i + 1); p0.make(m); const g = cc ? GRADE[cc.label] : null; return `<button type="button" data-rvn="${i + 1}" class="${cc ? 'mine g-' + g[1] : 'theirs'}${i + 1 === n ? ' on' : ''}">${num ? `<small>${num}</small>` : ''}${esc(san)}${g && cc.label !== 'Good' && cc.label !== 'Best' ? `<b>${g[0]}</b>` : ''}</button>`; }).join('');
+  const ev = (r.evals || []).map(v => r.color ? -v : v), N = Math.max(1, r.moves.length);
+  const gx = k => (k / N * 400).toFixed(1), gy = v => (45 - 42 * Math.tanh(v / 400)).toFixed(1);
+  const pts = ev.map((v, i) => `${gx(i)},${gy(v)}`).join(' ');
+  const dots = r.items.filter(x => ['Mistake', 'Blunder', 'Missed mate', 'Inaccuracy'].includes(x.label)).map(x => `<circle cx="${gx(x.n)}" cy="${gy(ev[x.n] || 0)}" r="4" class="g-${GRADE[x.label][1]}" data-rvn="${x.n}"/>`).join('');
+  const wasOnly = $('coach').querySelector('.rv-only')?.checked;
+  $('coach').innerHTML = `<section class="card rvpanel"><div class="rvhead"><span class="lbl">Replay \u00b7 accuracy ${r.accuracy}%</span><span class="muted small">${n} / ${r.moves.length}</span></div>
+    <div class="rp-info">${info}</div>
+    <div class="rp-ctrl"><button type="button" data-rv="first" aria-label="Start">\u23ee</button><button type="button" data-rv="prev" aria-label="Back">\u25c0</button><button type="button" data-rv="play" class="primary">${RV.timer ? '\u23f8 Pause' : '\u25b6 Play'}</button><button type="button" data-rv="next" aria-label="Forward">\u25b6</button><button type="button" data-rv="last" aria-label="End">\u23ed</button></div>
+    <label class="check small"><input type="checkbox" class="rv-only"${wasOnly ? ' checked' : ''}> Only stop at my mistakes</label>
+    ${pts ? `<svg class="rp-graph" viewBox="0 0 400 90" preserveAspectRatio="none" aria-label="Who was better through the game"><polygon points="0,45 ${pts} 400,45" class="area"/><line x1="0" y1="45" x2="400" y2="45" class="mid"/><polyline points="${pts}" class="ln"/><line class="cur" x1="${gx(n)}" y1="0" x2="${gx(n)}" y2="90"/>${dots}</svg>` : ''}
+    <div class="rp-strip">${chips}</div>
+    <div class="row"><button type="button" data-rv="exit">Exit replay</button><button type="button" data-rv="again" class="primary">Play again</button></div></section>`;
+  // phones: a small bar under the board, so the replay works without scrolling
+  const bar = $('rvbar'), lab = $('coach').querySelector('.rp-move');
+  bar.querySelector('.rvbar-txt').innerHTML = lab ? lab.innerHTML : '<span class="muted">Start position</span>';
+  bar.querySelector('[data-rvb=play]').textContent = RV.timer ? '\u23f8' : '\u25b6';
+  const on = $('coach').querySelector('.rp-strip .on'); if (on) { const st = on.parentElement; st.scrollLeft = on.offsetLeft - st.clientWidth / 2 + on.clientWidth / 2; }
+}
+$('rvbar').addEventListener('click', e => {
+  const b = e.target.closest('[data-rvb]'); if (!b || S.mode !== 'review') return;
+  const a = b.dataset.rvb;
+  if (a === 'play') { RV.timer ? rvStop() : rvPlay(); return; }
+  rvStop();
+  if (a === 'next') rvGo(S.moves.length + 1); else { S.moves = RV.r.moves.slice(0, Math.max(0, S.moves.length - 1)); rebuild(); afterChange(); }
+});
+$('coach').addEventListener('click', e => {
+  if (S.mode !== 'review') return;
+  const t = e.target.closest('[data-rv],[data-rvn]'), g = e.target.closest('.rp-graph');
+  if (t && t.dataset.rvn) { rvStop(); const k = +t.dataset.rvn; if (k === S.moves.length + 1) rvGo(k); else { S.moves = RV.r.moves.slice(0, k); rebuild(); afterChange(); } return; }
+  if (!t && g) { const rc = g.getBoundingClientRect(); rvStop(); S.moves = RV.r.moves.slice(0, Math.round((e.clientX - rc.left) / rc.width * RV.r.moves.length)); rebuild(); afterChange(); return; }
+  if (!t) return;
+  const a = t.dataset.rv;
+  if (a === 'play') { RV.timer ? rvStop() : rvPlay(); return; }
+  rvStop();
+  if (a === 'first') { S.moves = []; rebuild(); afterChange(); }
+  else if (a === 'last') { S.moves = RV.r.moves.slice(); rebuild(); afterChange(); }
+  else if (a === 'prev') { S.moves = RV.r.moves.slice(0, Math.max(0, S.moves.length - 1)); rebuild(); afterChange(); }
+  else if (a === 'next') rvGo(S.moves.length + 1);
+  else if (a === 'exit') { setMode('play'); }
+  else if (a === 'again') { setMode('play'); }
+});
 function postIntro(r) {
   return `<section class="card sug"><span class="lbl">After the game</span><h3>${esc(r.result || 'Game finished')}</h3><p>Here is how you played and what to take from this game.</p></section>`;
 }
@@ -1233,7 +1342,7 @@ function startPostReview() {
       review.running = false;
       const r = summarise(start, moves, color);
       if (!r.result && S.ended) r.result = 'You stopped the game';
-      review.result = r; saveReview(r); renderReview(r, el, true); renderPatterns(); return;
+      review.result = r; saveReview(r); renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); return;
     }
     const kk = rKey(start, moves, n);
     const tick = () => { done++; const pc = Math.round(done / total * 100); const a = $('postpct'), b = $('postbar'); if (a) a.textContent = `The coach is going through your game\u2026 ${pc}%`; if (b) b.style.width = pc + '%'; step(n + 1); };

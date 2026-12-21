@@ -243,3 +243,18 @@ dialog#iosinstall button{width:100%;margin-top:6px}
 
 /* You play: keep White and Black side by side */
 .opts .seg{flex-wrap:nowrap}.opts .seg button{flex:1 1 0;min-width:0}
+.bframe{position:relative}
+#bigbadge{position:absolute;z-index:4}
+.rp-badge.big{min-width:34px;height:34px;font-size:16px;transform:translate(-75%,-25%)}
+.rvpanel .rvhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.rvpanel .rp-info{min-height:84px}
+.rvpanel .rp-ctrl{margin:8px 0}
+.rvpanel .rp-graph{height:70px;margin-top:8px}
+.rvpanel .row{display:flex;gap:8px;margin-top:6px}.rvpanel .row button{flex:1}
+#rvbar{display:none}
+@media (max-width:700px){
+  body.reviewing #rvbar:not([hidden]){display:flex;position:fixed;left:8px;right:8px;bottom:max(8px,env(safe-area-inset-bottom));z-index:40;gap:8px;align-items:center;padding:8px 10px;border-radius:14px;background:#2a201bf2;border:1px solid var(--line);box-shadow:0 8px 24px #0009;backdrop-filter:blur(6px)}
+  #rvbar .rvbar-txt{flex:1;min-width:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #rvbar .rvbar-btns{display:flex;gap:6px}#rvbar button{min-width:46px;min-height:44px;padding:0 10px}
+  body.reviewing{padding-bottom:76px}
+}
