@@ -401,6 +401,8 @@ function showSuggestion() {
   if (S.mode === 'play') return false;
   if (pos.side === computerSide()) return false;
   if (S.mode === 'live') return true;
+  // a position read from a screenshot: you asked for the best move, so show it
+  if (S.mode === 'free' && S.fromShot && S.moves.length === 0) return true;
   return S.hints || reveal;
 }
 function cp(score) { const mi = E.mateIn(score); if (mi) return mi > 0 ? 10000 - mi * 10 : -10000 - mi * 10; return Math.max(-3000, Math.min(3000, score)); }
@@ -593,7 +595,7 @@ function renderMoves() {
 
 // ================= controls =================
 function newGame(start = E.START) {
-  resetJobs(); editing = null; S.ended = false; postKey = ''; $('postgame').innerHTML = ''; S.start = start; S.moves = []; S.demo = null; rebuild();
+  resetJobs(); editing = null; S.fromShot = false; S.ended = false; postKey = ''; $('postgame').innerHTML = ''; S.start = start; S.moves = []; S.demo = null; rebuild();
   if (S.mode === 'play') S.flip = S.user === 1;
   showEditor(false); afterChange();
 }
@@ -796,7 +798,7 @@ $('edgo').addEventListener('click', () => {
   if (kings !== 2) { shotMsg('Each side needs exactly one king. Fix the board and try again.', true); return; }
   if (p.inCheck(p.side ^ 1)) { shotMsg(`That can\u2019t be right: ${editState.turn ? 'White' : 'Black'} is in check but it\u2019s not their turn. Check whose turn it is.`, true); return; }
   editing = null; showEditor(false);
-  S.mode = 'free'; S.drill = null; S.demo = null; S.user = editState.turn; S.flip = editState.turn === 1;
+  S.mode = 'free'; S.drill = null; S.demo = null; S.user = editState.turn; S.flip = editState.turn === 1; S.fromShot = true;
   document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mode === 'free')));
   $('playopts').hidden = true;
   resetJobs(); S.start = fen; S.moves = []; rebuild();
@@ -850,6 +852,7 @@ async function startLive() {
   S.mode = 'live'; S.drill = null; S.demo = null;
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', 'false'));
   $('playopts').hidden = true;
+  renderCoach();
   live.timer = setInterval(liveTick, 900);
 }
 function stopLive() {

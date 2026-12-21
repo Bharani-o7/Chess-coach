@@ -234,7 +234,7 @@ window.addEventListener('cc-synced', e => { if (e.detail && e.detail.fromCloud &
 </script>
 <script>
 // Installable app: offline support and an "Install app" button
-if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
 {
   let deferred = null; const btn = document.getElementById('install');
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; btn.hidden = false; });
