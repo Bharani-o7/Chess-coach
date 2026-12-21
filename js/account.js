@@ -81,7 +81,8 @@ function nice(e) {
     'auth/popup-closed-by-user': 'The Google window was closed before signing in.',
     'auth/unauthorized-domain': 'This website isn\u2019t allowed to sign in yet. Add it under Authentication > Settings > Authorized domains in Firebase.',
     'auth/operation-not-allowed': 'This sign-in method is turned off. Turn it on under Authentication > Sign-in method in Firebase.',
-    'auth/network-request-failed': 'No internet connection.'
+    'auth/network-request-failed': 'No internet connection.',
+    'permission-denied': 'The app\u2019s database rules on Firebase are out of date, so this can\u2019t be saved yet. (Site owner: paste firestore.rules into Firebase > Firestore Database > Rules and click Publish.)'
   })[c] || (e && e.message) || 'Something went wrong.';
 }
 
