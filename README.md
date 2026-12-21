@@ -19,7 +19,7 @@ On a phone: open the link, then use **Add to Home screen** from the browser menu
 - **Screenshot:** upload, drop or paste (Ctrl+V) a screenshot. It finds the board, reads the pieces and gives you the next move. Tap any square to fix a misread piece. Paste one screenshot of a starting position once, and it learns your site's piece style.
 - **Live screen share:** share the tab or window with your game. It reads the board about once a second and updates the suggestion whenever it's your turn (Chrome or Edge on a computer).
 - **Puzzles:** a daily challenge (the same position for everyone, with a friends leaderboard) and puzzles made from your own mistakes. Daily positions come from the classic Win at Chess set (`js/puzzles.js`).
-- **Coach voice:** the Voice button under the board reads the coach's explanations aloud (uses your device's built-in voices).
+- **Coach voice:** turn on Voice under the board and, after each game, the coach talks you through your mistakes as you step through the replay. It picks the most natural voice on your device; you can choose another.
 - **Opening trainer:** finds the openings you play most and drills the lines where you went wrong.
 - **Badges and rating:** 21 badges and a Coach rating with levels from Pawn to King, on your profile.
 - **Checkmates:** 14 mate patterns grouped by number of steps (1, 2, 3+). Each has written steps, a "Watch the steps" replay and a practice mode. Also 6 opening traps and endgame drills (K+Q, K+R, two rooks).

@@ -219,6 +219,17 @@ function ensureAnalysis(k = key(), then) {
   if (pending.has(k)) { if (then) waiters.push([k, then]); return; }
   pending.add(k); const g = gen;
   if (then) waiters.push([k, then]);
+  if (S.mode === 'live') {
+    // live screen: a quick answer right away, then a deeper one that replaces it
+    enqueue('analyze', { time: 250 }, r => {
+      if (g !== gen) return;
+      pending.delete(k); r.quick = true; cache.set(k, r);
+      for (const [wk, fn] of waiters.splice(0)) { if (wk === k) fn(r); else waiters.push([wk, fn]); }
+      renderCoach();
+      enqueue('analyze', { time: 1400 }, r2 => { if (g !== gen) return; cache.set(k, r2); if (key() === k) renderCoach(); });
+    });
+    return;
+  }
   enqueue('analyze', { time: analyzeTime() }, r => {
     if (g !== gen) return;
     pending.delete(k); cache.set(k, r);
@@ -941,13 +952,13 @@ function posBoard(p) { const out = []; for (let r = 7; r >= 0; r--) for (let f =
 async function startLive() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { liveMsg('This browser can\u2019t share the screen here. Open the downloaded Chess coach file in Chrome or Edge on your computer.', true); return; }
   let stream;
-  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false }); }
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false }); }
   catch (e) {
     if (e && e.name === 'NotAllowedError' && /permission|policy|denied by system/i.test(e.message || '') && !/user/i.test(e.message || '')) liveMsg('Screen sharing is blocked inside this page. Open the downloaded Chess coach file in Chrome or Edge on your computer.', true);
     else liveMsg(e && e.name === 'NotAllowedError' ? 'Screen sharing was cancelled or blocked. If you are viewing this inside Claude, open the downloaded file in Chrome or Edge instead.' : 'Couldn\u2019t start screen sharing: ' + (e && e.message || e), true);
     return;
   }
-  live.stream = stream; live.box = null; live.flipped = null; live.last = ''; live.stable = 0; live.bad = 0; live.applied = '';
+  live.stream = stream; live.box = null; live.flipped = null; live.last = ''; live.stable = 0; live.bad = 0; live.applied = ''; live.thumb = null; live.moveSince = 0; live.lastRead = 0;
   const v = live.video = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = stream; await v.play().catch(() => {});
   stream.getVideoTracks()[0].addEventListener('ended', stopLive);
   $('livestart').hidden = true; $('livestop').hidden = false;
@@ -956,7 +967,7 @@ async function startLive() {
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', 'false'));
   $('playopts').hidden = true;
   renderCoach();
-  live.timer = setInterval(liveTick, 900);
+  live.timer = setInterval(liveTick, 200);
 }
 function stopLive() {
   clearInterval(live.timer); live.timer = 0;
@@ -970,28 +981,47 @@ function frameCanvas() {
   const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
   c.getContext('2d').drawImage(v, 0, 0); return c;
 }
+// a tiny grey picture of the board area: cheap to grab many times a second, tells us when something moved
+const TH = 48; let thumbC = null;
+function boardThumb() {
+  const v = live.video, b = live.box; if (!v || !b) return null;
+  if (!thumbC) thumbC = Object.assign(document.createElement('canvas'), { width: TH, height: TH });
+  const x = thumbC.getContext('2d', { willReadFrequently: true });
+  x.drawImage(v, b.x, b.y, b.size, b.size, 0, 0, TH, TH);
+  const d = x.getImageData(0, 0, TH, TH).data, g = new Uint8Array(TH * TH);
+  for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 3 + d[i * 4 + 1] * 5 + d[i * 4 + 2] * 2) / 10;
+  return g;
+}
 function liveTick() {
   if (live.busy || !live.video) return;
   live.busy = true;
   try {
-    const c = frameCanvas(); if (!c) return;
     if (!live.box) {
+      const c = frameCanvas(); if (!c) return;
       const b = V.detect(c);
       if (!b) { liveMsg('Can\u2019t see a chessboard yet. Share the window or tab that shows your game, with the whole board visible.', true); return; }
-      live.box = b;
+      live.box = b; live.thumb = null; live.applied = '';
     }
-    const r = V.read(c, live.box);
+    // only read the pieces when the board has changed and then stopped moving
+    const th = boardThumb(); if (!th) return;
+    let changed = 0; if (live.thumb) for (let i = 0; i < th.length; i++) if (Math.abs(th[i] - live.thumb[i]) > 24) changed++;
+    const first = !live.thumb; live.thumb = th;
+    const now = Date.now();
+    if (!first && changed > 12) { if (!live.moveSince) live.moveSince = now; if (now - live.moveSince < 1200) { live.dirty = true; return; } }
+    live.moveSince = 0;
+    if (!first && !live.dirty && now - live.lastRead < 4000) return; // nothing new (re-check every few seconds anyway)
+    live.dirty = false; live.lastRead = now;
+    const r = V.read(live.video, live.box);
     let board = r.board.map(p => p ? (p.color === 'w' ? 0 : 8) | ' PNBRQK'.indexOf(p.type) : 0);
     const kings = r.plausible && board.filter(x => x === 6).length === 1 && board.filter(x => x === 14).length === 1;
-    if (!kings) { if (!r.plausible || ++live.bad >= 3) { live.box = null; live.bad = 0; } liveMsg('Board is partly hidden or moving. Keep the whole board visible.', true); return; }
+    if (!kings) { live.dirty = true; if (!r.plausible || ++live.bad >= 3) { live.box = null; live.bad = 0; } liveMsg('Board is partly hidden or moving. Keep the whole board visible.', true); return; }
     live.bad = 0;
     // trust the board's coordinate labels; without them keep the side we already settled on
     let flipped = r.labels ? r.labels < 0 : live.flipped !== null ? live.flipped : r.flipped;
     live.flipped = flipped;
     if (flipped) board = board.reverse();
     const k = boardKey(board);
-    if (k !== live.last) { live.last = k; live.stable = 1; return; }
-    if (++live.stable < 2 || k === live.applied) return; // wait for the same reading twice (pieces stop moving)
+    if (k === live.applied) return;
     live.applied = k;
     applyLiveBoard(board, flipped);
   } finally { live.busy = false; }
@@ -1536,7 +1566,7 @@ function startPostReview() {
       r.kind = S.mode === 'online' ? 'friend' : 'computer';
       r.opp = S.mode === 'online' ? oppName() : S.botStyle ? S.botStyle.name + ' bot' : 'Computer · ' + (LEVELS[Math.min(S.level, LEVELS.length - 1)] || LEVELS[0]).name;
       r.tc = CLK.tc ? tcLabel(CLK.tc) : 'No clock';
-      review.result = r; saveReview(r); renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); return;
+      review.result = r; saveReview(r); renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); speakSummary(r); return;
     }
     const kk = rKey(start, moves, n);
     const tick = () => { done++; const pc = Math.round(done / total * 100); const a = $('postpct'), b = $('postbar'); if (a) a.textContent = `The coach is going through your game\u2026 ${pc}%`; if (b) b.style.width = pc + '%'; step(n + 1); };
@@ -1737,33 +1767,53 @@ function sanWords(s) {
   return w;
 }
 const speakable = t => String(t || '').replace(/\b(?:O-O-O|O-O|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8](?:=[QRBN])?|[a-h][1-8](?:=[QRBN])?(?=[+#]))[+#]?/g, a => sanWords(a)).replace(/\u2026/g, '. ').replace(/\s+/g, ' ').trim();
+// pick the smoothest voice the device has: "Natural"/"Neural"/online voices first
+function voiceScore(v) {
+  if (!/^en/i.test(v.lang)) return -1;
+  let s = 0; const n = v.name;
+  if (/natural|neural/i.test(n)) s += 60; if (/online/i.test(n)) s += 20;
+  if (/google (us|uk) english/i.test(n)) s += 40; if (/samantha|ava|allison|serena|daniel|karen|moira|aria|jenny|guy|sonia|libby/i.test(n)) s += 25;
+  if (/premium|enhanced/i.test(n)) s += 30; if (/compact|espeak|robot|zarvox|albert|bad news|bells|boing|bubbles|cellos|whisper|wobble|trinoids|jester|organ|superstar/i.test(n)) s -= 80;
+  if (/en-(us|gb)/i.test(v.lang)) s += 5; if (v.localService === false) s += 5;
+  return s;
+}
+function voiceList() { return ('speechSynthesis' in window ? speechSynthesis.getVoices() : []).filter(v => voiceScore(v) >= 0).sort((a, b) => voiceScore(b) - voiceScore(a)); }
+function pickVoice() { const list = voiceList(); const want = localStorage.getItem('cc-voice-name'); return list.find(v => v.name === want) || list[0] || null; }
 function speak(text) {
   if (!VOICE.on || !('speechSynthesis' in window) || !text) return;
-  const u = new SpeechSynthesisUtterance(speakable(text)); u.rate = 1.02; u.lang = 'en-US';
-  const v = speechSynthesis.getVoices().find(x => /^en/i.test(x.lang) && /natural|google|samantha|aria|jenny/i.test(x.name)) || speechSynthesis.getVoices().find(x => /^en/i.test(x.lang));
-  if (v) u.voice = v;
+  const u = new SpeechSynthesisUtterance(speakable(text)); u.rate = 0.92; u.pitch = 1; u.lang = 'en-US';
+  const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; }
   speechSynthesis.cancel(); speechSynthesis.speak(u);
 }
+// the voice only speaks after a game: the summary, then the explanation of each mistake as you step through the replay
 function voiceAfter() {
   if (!VOICE.on) return;
   const c = $('coach'); let text = '';
-  if (S.mode === 'review') text = c.querySelector('.rp-info')?.innerText || '';
-  else if (S.mode === 'puzzle') { const f = c.querySelector('.fb'); text = f ? [...f.querySelectorAll('h3,p')].map(x => x.innerText).join(' ') : (c.querySelector('.drillinfo h3')?.innerText || ''); }
-  else if ((S.mode === 'play' || S.mode === 'online' || S.mode === 'drill') && S.moves.length) {
-    const p = new E.Pos(S.start); for (const u of S.moves.slice(0, -1)) p.make(p.fromUci(u));
-    const m = p.fromUci(S.moves[S.moves.length - 1]);
-    if (m && p.side !== S.user) text = (S.mode === 'online' ? oppName() : 'The computer') + ' plays ' + p.san(m) + '.';
-    const st = pos.status(); if (st === 'checkmate') text += pos.side === S.user ? ' Checkmate. You lost this one.' : ' Checkmate! You win.';
-  } else text = c.querySelector('.fb')?.innerText || '';
-  const key = S.mode + '|' + (S.mode === 'puzzle' ? PZ.kind + PZ.i + PZ.tries : S.moves.length) + '|' + text;
+  if (S.mode === 'review') {
+    const it = RV.byN && RV.byN.get(S.moves.length);
+    if (it && !['Best', 'Good'].includes(it.label)) text = `Move ${Math.ceil(S.moves.length / 2)}, you played ${it.san}. That was ${/^[AEIOU]/.test(it.label) ? 'an' : 'a'} ${it.label.toLowerCase()}. ${it.why ? it.why + ' ' : ''}${it.bestSan ? `Better was ${it.bestSan}.` : ''}`;
+  }
+  const key = S.mode + '|' + S.moves.length + '|' + text;
   if (!text || key === VOICE.last) return;
   VOICE.last = key; speak(text);
 }
-function voiceButton() { const b = $('voice'); if (!b) return; b.setAttribute('aria-pressed', String(VOICE.on)); b.textContent = VOICE.on ? '\u{1F50A} Voice on' : '\u{1F507} Voice'; }
+function speakSummary(r) {
+  if (!VOICE.on || !r) return;
+  const c = r.counts || {}, bad = (c.Mistake || 0) + (c.Blunder || 0) + (c['Missed mate'] || 0);
+  speak(`${r.result ? r.result + '. ' : ''}Your accuracy was ${r.accuracy} percent. ${bad ? `You made ${c.Blunder || 0} blunder${c.Blunder === 1 ? '' : 's'} and ${(c.Mistake || 0) + (c['Missed mate'] || 0)} other mistake${(c.Mistake || 0) + (c['Missed mate'] || 0) === 1 ? '' : 's'}. Step through the replay and I\u2019ll explain each one.` : 'No serious mistakes. Well played.'}`);
+}
+function voiceButton() {
+  const b = $('voice'); if (!b) return; b.setAttribute('aria-pressed', String(VOICE.on)); b.textContent = VOICE.on ? '\u{1F50A} Voice on' : '\u{1F507} Voice';
+  const row = $('voicerow'); if (row) row.hidden = !VOICE.on;
+  const sel = $('voicepick');
+  if (sel && VOICE.on) { const list = voiceList(), cur = pickVoice(); sel.innerHTML = list.slice(0, 12).map(v => `<option value="${esc(v.name)}"${cur && v.name === cur.name ? ' selected' : ''}>${esc(v.name.replace(/^(Microsoft|Google)\s+/, '').replace(/\s*-\s*English.*$/, ''))}</option>`).join('') || '<option>Default voice</option>'; }
+}
 $('voice')?.addEventListener('click', () => {
   VOICE.on = !VOICE.on; localStorage.setItem('cc-voice', VOICE.on ? 'on' : 'off'); voiceButton();
-  if (VOICE.on) { VOICE.last = ''; speak('Coach voice is on. I\u2019ll read the explanations to you.'); } else if ('speechSynthesis' in window) speechSynthesis.cancel();
+  if (VOICE.on) { VOICE.last = ''; speak('Coach voice is on. After each game I\u2019ll talk you through your mistakes.'); } else if ('speechSynthesis' in window) speechSynthesis.cancel();
 });
+$('voicepick')?.addEventListener('change', e => { localStorage.setItem('cc-voice-name', e.target.value); speak('This is how I sound.'); });
+if ('speechSynthesis' in window) speechSynthesis.addEventListener?.('voiceschanged', voiceButton);
 if (!('speechSynthesis' in window) && $('voice')) $('voice').hidden = true;
 voiceButton();
 

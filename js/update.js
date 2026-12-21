@@ -2,6 +2,8 @@
 // When you publish a change: bump VERSION in sw.js, and put a line about it in NOTES below.
 (function () {
   const NOTES = {
+    'chess-coach-v22': 'Screen sharing is much faster now: moves show up in under a second.',
+    'chess-coach-v21': 'The coach\u2019s voice is smoother now and only talks after a game, explaining your mistakes. Pick a voice under the board.',
     'chess-coach-v20': 'Watch your friends\u2019 games live with the coach commenting on every move, and practise against a bot that plays like your friend (Friends tab).',
     'chess-coach-v19': 'Turn on the coach\u2019s voice with the Voice button under the board. New Opening trainer in Puzzles drills the lines where you went wrong.',
     'chess-coach-v18': 'New Puzzles tab: a daily challenge with a friends leaderboard, and puzzles made from your own mistakes. Your profile now has badges and a Coach rating.',
