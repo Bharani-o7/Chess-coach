@@ -273,10 +273,11 @@ function BoardVision(TEMPLATE_SETS) {
       if (dist.w < 999 || dist.b < 999) s.color = dist.w <= dist.b ? 'w' : 'b';
       cells.push({ color: s.color, scores, row: i });
     }
-    // orientation: white pieces mostly on the lower half → white at bottom
+    // orientation: first from the board's own coordinate labels (1 vs 8, a vs h), then from where the white pieces stand
+    const labels = labelOrientation(d, infos);
     let wb = 0, wt = 0;
     cells.forEach((c, k) => { if (c && c.color === 'w') { if ((k >> 3) >= 4) wb++; else wt++; } });
-    const flipped = wt > wb;
+    const flipped = labels !== 0 ? labels < 0 : wt > wb;
     const ranked = c => Object.keys(c.scores).sort((a, b) => c.scores[b] - c.scores[a]);
     const board = cells.map(c => c ? { color: c.color, type: ranked(c)[0] } : null);
     // pawns can't stand on the first or last rank
@@ -319,7 +320,48 @@ function BoardVision(TEMPLATE_SETS) {
       }
     }
     const conf = cells.filter(Boolean).map(c => { const r = ranked(c); return c.scores[r[0]] - c.scores[r[1]]; });
-    return { board, flipped, tones: infos.map(s => s.occupied ? Math.round(s.tone) : null), pieces: conf.length, margin: conf.length ? conf.reduce((a, b) => a + b, 0) / conf.length : 0 };
+    // a reading that can't be a real game (too many pieces, a side with more than 16) is rejected by the caller
+    const nW = board.filter(p => p && p.color === 'w').length, nB = board.filter(p => p && p.color === 'b').length;
+    const plausible = nW + nB <= 32 && nW <= 16 && nB <= 16 && nW >= 1 && nB >= 1;
+    return { board, flipped, labels, plausible, tones: infos.map(s => s.occupied ? Math.round(s.tone) : null), pieces: conf.length, margin: conf.length ? conf.reduce((a, b) => a + b, 0) / conf.length : 0 };
+  }
+
+  // ---------- coordinate labels ----------
+  // ink bounding box of a small label in one corner of a square (pixels that aren't the square colour or the piece)
+  function glyph(d, infos, i, j, corner) {
+    const W = G * 8, X = j * G, Y = i * G, s = infos[i * 8 + j], bg = s.bg;
+    const xr = corner & 1 ? [Math.round(G * 0.64), G - 1] : [1, Math.round(G * 0.36)];
+    const yr = corner & 2 ? [Math.round(G * 0.6), G - 1] : [1, Math.round(G * 0.4)];
+    let x0 = G, y0 = G, x1 = -1, y1 = -1, n = 0;
+    for (let y = yr[0]; y < yr[1]; y++) for (let x = xr[0]; x < xr[1]; x++) {
+      if (s.occupied && s.mask[y * G + x]) continue;
+      const o = ((Y + y) * W + X + x) * 4;
+      if (Math.hypot(d[o] - bg[0], d[o + 1] - bg[1], d[o + 2] - bg[2]) < 45) continue;
+      n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (n < 6) return null;
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (h < 4 || h > G * 0.38 || w > G * 0.34) return null;
+    return { w, h, n };
+  }
+  // +1 = white at the bottom, -1 = black at the bottom, 0 = can't tell
+  function labelOrientation(d, infos) {
+    let vote = 0;
+    for (let c = 0; c < 4; c++) {
+      // ranks: the same corner of the top and bottom square in an edge column holds "8" and "1"; "1" is the narrow one
+      for (const j of [0, 7]) {
+        const top = glyph(d, infos, 0, j, c), bot = glyph(d, infos, 7, j, c);
+        if (!top || !bot || Math.abs(top.h - bot.h) > Math.max(top.h, bot.h) * 0.3) continue;
+        if (bot.w < top.w * 0.75) vote += 1; else if (top.w < bot.w * 0.75) vote -= 1;
+      }
+      // files: the same corner of the left and right square in an edge row holds "a" and "h"; "h" is the taller one
+      for (const i of [0, 7]) {
+        const l = glyph(d, infos, i, 0, c), r = glyph(d, infos, i, 7, c);
+        if (!l || !r) continue;
+        if (l.h < r.h * 0.85) vote += 1; else if (r.h < l.h * 0.85) vote -= 1;
+      }
+    }
+    return Math.sign(vote);
   }
 
   // learn this site's piece style from a screenshot of the starting position

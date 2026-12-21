@@ -11,7 +11,9 @@ p{margin:.4em 0}
 button,select{font:inherit;color:inherit}
 button{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);cursor:pointer}
 button:hover{border-color:#7a6252}
-button:focus-visible,select:focus-visible,input:focus-visible,label:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #e9c48a;outline-offset:2px}
+select:focus{outline:none}select:focus-visible{outline:none;border-color:#e9c48a;box-shadow:0 0 0 3px #e9c48a33}
+select{accent-color:#a9784f;color-scheme:dark}option{background:var(--panel2);color:var(--ink)}option:checked{background:#a9784f;color:#fff}
 button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
 button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
 button:disabled{opacity:.45;cursor:default}
@@ -95,7 +97,7 @@ main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px;
 .filebtn.alt{background:var(--panel2);border:1px solid var(--line);color:var(--ink)}
 .filebtn input{position:absolute;width:1px;height:1px;opacity:0}
 #shotmsg{margin:10px 0;font-weight:600}
-#livemsg{font-weight:600;color:var(--ink)}#livemsg.bad{color:var(--bad)}.livecard{border-color:#3d8bff88}
+#livemsg{font-weight:600;color:var(--ink)}#livemsg.bad{color:var(--bad)}.livecard{border-color:#a9784f99}
 [hidden]{display:none!important}
 textarea{width:100%;font:15px/1.4 ui-monospace,Consolas,monospace;color:var(--ink);background:#0003;border:1px solid var(--line);border-radius:10px;padding:10px;margin:4px 0 8px;font-size:16px}
 .prog{height:10px;background:#0004;border-radius:99px;overflow:hidden;margin-top:8px}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
@@ -172,3 +174,22 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(16px,4vw) 30px}
 .rp-strip .g-Best b{background:none}
 .rp-strip button.on{outline:2px solid var(--acc);outline-offset:1px;transform:translateY(-2px)}
 @media (max-width:700px){.replay .rp-wrap{grid-template-columns:1fr}}
+.topbtns{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#acct{display:flex;gap:8px}
+.btnlink{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);text-decoration:none;font-weight:600}
+.btnlink.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+.acctchip{padding:0 12px 0 6px}.avatar{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#3d8bff,#9b5cff);color:#fff;font-weight:700}
+#acctsync{margin:4px 0 0;text-align:right}
+.authwrap{max-width:440px;margin:40px auto;padding:0 16px;display:block}
+.authback{color:var(--mute);text-decoration:none;display:inline-block;margin-bottom:12px}
+.authcard{padding:26px}.authcard h1{font-size:34px;margin-bottom:4px}
+.authcard form{display:flex;flex-direction:column;gap:12px;margin-top:8px}
+.authcard label{display:flex;flex-direction:column;gap:5px;color:var(--mute);font-size:14px}
+.authcard input[type=text],.authcard input[type=email],.authcard input[type=password]{font:inherit;font-size:16px;color:var(--ink);background:#0003;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:46px}
+.authcard input:focus{outline:none;border-color:#e9c48a;box-shadow:0 0 0 3px #e9c48a33}
+.authmsg{min-height:1.4em;margin:0;color:var(--bad);font-size:14px}.authmsg.ok{color:var(--good)}
+.linkbtn{background:none;border:none;color:var(--mute);text-decoration:underline;min-height:36px}
+.author{display:flex;align-items:center;gap:10px;color:var(--mute);margin:14px 0}.author::before,.author::after{content:"";flex:1;height:1px;background:var(--line)}
+.googlebtn{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#222;border-color:#fff;font-weight:600}
+.acctline{font-size:17px}.authcard .row{display:flex;gap:8px;flex-wrap:wrap}
+[role=tab]:focus{outline:none}[role=tab]:focus-visible{outline:none;color:var(--ink);background:#ffffff0d;box-shadow:inset 0 -3px 0 #e9c48a}
+:focus:not(:focus-visible){outline:none}

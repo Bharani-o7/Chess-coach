@@ -29,6 +29,35 @@ On a phone: open the link, then use **Add to Home screen** from the browser menu
 
 ---
 
+## Accounts (log in and sign up)
+
+Accounts keep your reviewed games, mistake profile, current game and board style on every device. They use Firebase, which is free for an app this size. Until you set it up, the Log in and Sign up buttons stay hidden and everything is saved in your browser.
+
+One-time setup (about 10 minutes):
+
+1. Go to https://console.firebase.google.com, click **Create a project**, name it (for example `chess-coach`) and finish. You can turn Google Analytics off.
+2. On the project page click the **Web** icon (`</>`) to add a web app. Name it, skip Hosting, and click **Register app**. Copy the `firebaseConfig` values it shows.
+3. Open `js/firebase-config.js`, replace `window.CC_FIREBASE = null;` with `window.CC_FIREBASE = { ...the values you copied... };` and save.
+4. In the left menu open **Build > Authentication > Get started**. Under **Sign-in method**, turn on **Email/Password**, and turn on **Google** (pick your support email).
+5. Still in Authentication, open **Settings > Authorized domains** and add `bharani-o7.github.io`.
+6. Open **Build > Firestore Database > Create database**. Pick a location near you and start in **production mode**.
+7. In Firestore open the **Rules** tab, replace everything with the rules below, and click **Publish**. They let each person read and write only their own progress.
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
+```
+
+8. Commit and push. Log in and Sign up now appear at the top of the site.
+
+The values in `firebase-config.js` are not secret. They only name your project, and the rules above protect each person's data.
+
 ## For developers
 
 ### Run it on your computer

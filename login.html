@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in · Chess coach</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1c1512">
+<link rel="icon" href="icon-192.png">
+</head>
+<body class="authpage">
+<main class="authwrap">
+  <a href="./" class="authback">&larr; Back to the coach</a>
+  <section class="card authcard">
+    <h1>Chess coach</h1>
+    <p class="muted">Keep your games, mistakes and progress on every device.</p>
+    <div class="seg authtabs" role="tablist">
+      <button type="button" role="tab" data-auth="login" aria-pressed="true">Log in</button>
+      <button type="button" role="tab" data-auth="signup" aria-pressed="false">Sign up</button>
+    </div>
+    <div id="authoff" hidden>
+      <p class="warn">Accounts aren’t switched on for this site yet. The owner needs to add a free Firebase project (see “Accounts” in the README). Until then your progress is saved in this browser.</p>
+    </div>
+    <form id="authform" novalidate>
+      <label id="namerow" hidden>Your name<input type="text" id="aname" autocomplete="name" maxlength="40"></label>
+      <label>Email<input type="email" id="aemail" autocomplete="email" required></label>
+      <label>Password<input type="password" id="apass" autocomplete="current-password" required minlength="6"></label>
+      <label id="pass2row" hidden>Type the password again<input type="password" id="apass2" autocomplete="new-password"></label>
+      <p id="amsg" class="authmsg" role="alert"></p>
+      <button type="submit" class="primary" id="asubmit">Log in</button>
+      <button type="button" id="aforgot" class="linkbtn">Forgot your password?</button>
+    </form>
+    <div class="author"><span>or</span></div>
+    <button type="button" id="agoogle" class="googlebtn"><svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continue with Google</button>
+    <div id="signedin" hidden>
+      <p class="acctline">Signed in as <b id="who"></b></p>
+      <p class="muted small" id="syncline"></p>
+      <div class="row"><a href="./" class="btnlink primary">Go to the coach</a><button type="button" id="alogout">Log out</button></div>
+    </div>
+  </section>
+</main>
+<script src="js/firebase-config.js"></script>
+<script type="module" src="js/account.js"></script>
+<script type="module">
+const $ = id => document.getElementById(id);
+let mode = 'login';
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll('[data-auth]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.auth === m)));
+  $('namerow').hidden = $('pass2row').hidden = m !== 'signup';
+  $('aforgot').hidden = m === 'signup';
+  $('asubmit').textContent = m === 'signup' ? 'Create account' : 'Log in';
+  $('apass').autocomplete = m === 'signup' ? 'new-password' : 'current-password';
+  msg('');
+}
+if (location.hash === '#signup') setMode('signup');
+document.querySelectorAll('[data-auth]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.auth)));
+function msg(t, ok) { $('amsg').textContent = t; $('amsg').classList.toggle('ok', !!ok); }
+function busy(on) { for (const id of ['asubmit', 'agoogle', 'aforgot']) $(id).disabled = on; }
+const A = () => window.CCAccount;
+const after = () => { const next = new URLSearchParams(location.search).get('next'); setTimeout(() => location.href = next === 'games' ? './#games' : './', 700); };
+$('authform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const email = $('aemail').value.trim(), pass = $('apass').value;
+  if (!email) return msg('Type your email.');
+  if (pass.length < 6) return msg('Use a password with at least 6 characters.');
+  if (mode === 'signup' && pass !== $('apass2').value) return msg('The two passwords don\u2019t match.');
+  busy(true); msg(mode === 'signup' ? 'Creating your account\u2026' : 'Logging in\u2026', true);
+  try { if (mode === 'signup') await A().signUp($('aname').value.trim(), email, pass); else await A().logIn(email, pass); msg('Done! Taking you back\u2026', true); after(); }
+  catch (err) { msg(A().nice(err)); }
+  busy(false);
+});
+$('agoogle').addEventListener('click', async () => { busy(true); msg(''); try { await A().google(); msg('Done! Taking you back\u2026', true); after(); } catch (err) { msg(A().nice(err)); } busy(false); });
+$('aforgot').addEventListener('click', async () => {
+  const email = $('aemail').value.trim(); if (!email) return msg('Type your email first, then press this again.');
+  busy(true); try { await A().reset(email); msg('Check your email for a link to set a new password.', true); } catch (err) { msg(A().nice(err)); } busy(false);
+});
+$('alogout').addEventListener('click', async () => { await A().logOut(); });
+const wait = setInterval(() => {
+  if (!window.CCAccount) return; clearInterval(wait);
+  A().onChange(s => {
+    const off = s.ready && !s.enabled;
+    $('authoff').hidden = !off;
+    if (off && s.error) $('authoff').querySelector('p').textContent = s.error;
+    for (const id of ['authform', 'agoogle']) $(id).hidden = off || !!s.user;
+    document.querySelector('.author').hidden = off || !!s.user;
+    document.querySelector('.authtabs').hidden = off || !!s.user;
+    $('signedin').hidden = !s.user;
+    if (s.user) { $('who').textContent = s.user.displayName ? `${s.user.displayName} (${s.user.email})` : (s.user.email || 'Google account'); $('syncline').textContent = s.status; }
+  });
+}, 30);
+</script>
+</body>
+</html>

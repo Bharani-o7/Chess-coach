@@ -94,6 +94,7 @@ function rebuild() {
 function save() {
   const snap = { v: 3, ended: S.ended, tab: S.tab, mode: S.mode, start: S.start, moves: S.moves, user: S.user, level: S.level, hints: S.hints, flip: S.flip, drill: S.drill, demo: S.demo, demoStep: S.demoStep };
   try { localStorage.setItem('cc-state', JSON.stringify(snap)); } catch (e) {}
+  window.CCAccount?.changed();
   return snap;
 }
 function restore(d) {
@@ -399,7 +400,7 @@ function showSuggestion() {
   if (S.mode === 'demo') return false;
   if (S.mode === 'play') return false;
   if (pos.side === computerSide()) return false;
-  if (S.mode === 'live' && pos.side !== S.user) return false;
+  if (S.mode === 'live') return true;
   return S.hints || reveal;
 }
 function cp(score) { const mi = E.mateIn(score); if (mi) return mi > 0 ? 10000 - mi * 10 : -10000 - mi * 10; return Math.max(-3000, Math.min(3000, score)); }
@@ -465,14 +466,14 @@ function renderCoach() {
   else if (S.mode === 'play' && S.ended) status = 'Game over. You stopped the game.';
   else if (thinking || pos.side === computerSide()) status = 'The computer is thinking\u2026';
   else if (S.mode === 'free') status = `${sideName} to move.`;
-  else if (S.mode === 'live') status = pos.side === S.user ? `Your move (${sideName}).` : 'Waiting for your opponent\u2026';
+  else if (S.mode === 'live') status = pos.side === S.user ? `Your move (${sideName}).` : `${sideName} to move. If it\u2019s really your turn, tap \u201cSwitch whose turn it is\u201d.`;
   else status = `Your move (${sideName}).`;
   $('status').textContent = status;
 
   if (S.mode === 'demo') { renderDemo(); return; }
   if (editing) { $('coach').innerHTML = ''; return; }
 
-  $('hintsrow').hidden = S.mode !== 'free' && S.mode !== 'live';
+  $('hintsrow').hidden = S.mode !== 'free';
   if (S.mode === 'play') {
     if (quietGame()) out.push(`<section class="card"><p>No hints while you play. Play your own moves; when the game ends, the coach goes through it with you and shows what to learn.</p>${S.moves.length ? '<div class="row endrow"><button type="button" id="endgame">End game and review</button></div>' : ''}</section>`);
     $('coach').innerHTML = out.join('');
@@ -490,7 +491,7 @@ function renderCoach() {
     out.push(`<section class="card fb ${fb.tone}"><h3>${esc(fb.san)}: ${esc(fb.label)}</h3><p>${esc(fb.text)}</p>${fb.why.length ? `<ul>${fb.why.slice(0, 3).map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}${fb.reply ? `<p class="warn">${esc(fb.reply)}</p>` : ''}</section>`);
   } else if (fbN && pending.size) out.push('<section class="card fb"><p class="muted">Checking your last move\u2026</p></section>');
 
-  if (!st && pos.side !== computerSide() && !(S.mode === 'live' && pos.side !== S.user)) {
+  if (!st && pos.side !== computerSide()) {
     // dangers
     const dang = E.dangers(pos, pos.side);
     if (a && a.threat && a.threat.best) {
@@ -741,6 +742,7 @@ function teach() {
   const r = V.calibrate(shot, shotBox);
   if (!r.ok) { shotMsg(r.msg, true); return; }
   try { localStorage.setItem('cc-cal', JSON.stringify(V.exportCal())); } catch (e) {}
+  window.CCAccount?.changed();
   shotMsg('Learned your board style. Now upload a screenshot of your game.');
   renderCal();
 }
@@ -755,7 +757,7 @@ function readShot() {
   S.flip = r.flipped; S.user = r.flipped ? 1 : 0;
   editState.turn = S.user;
   showEditor(true);
-  shotMsg(`Found the board and ${r.pieces} pieces. Check it matches your screen, tap any square to fix it, then tap Analyse.`);
+  shotMsg(r.plausible ? `Found the board and ${r.pieces} pieces. Check it matches your screen, tap any square to fix it, then tap Analyse.` : `That reading can\u2019t be right (${r.pieces} pieces). Drag a square over just the board in the preview, or crop the screenshot closer to the board.`, !r.plausible);
   resetJobs(); renderBoard(); renderCoach();
   setTab('shot');
 }
@@ -825,7 +827,7 @@ prev.addEventListener('pointerup', () => { if (!dragStart) return; dragStart = n
 
 
 // ================= live screen watching =================
-const live = { stream: null, video: null, timer: 0, box: null, last: '', stable: 0, bad: 0, busy: false, applied: '' };
+const live = { stream: null, video: null, timer: 0, box: null, last: '', stable: 0, bad: 0, busy: false, applied: '', flipped: null };
 function liveMsg(t, bad) { const el = $('livemsg'); el.textContent = t; el.classList.toggle('bad', !!bad); }
 function boardKey(board) { return board.join(','); }
 function posBoard(p) { const out = []; for (let r = 7; r >= 0; r--) for (let f = 0; f < 8; f++) out.push(p.b[r * 16 + f]); return out; }
@@ -838,7 +840,7 @@ async function startLive() {
     else liveMsg(e && e.name === 'NotAllowedError' ? 'Screen sharing was cancelled or blocked. If you are viewing this inside Claude, open the downloaded file in Chrome or Edge instead.' : 'Couldn\u2019t start screen sharing: ' + (e && e.message || e), true);
     return;
   }
-  live.stream = stream; live.box = null; live.last = ''; live.stable = 0; live.bad = 0; live.applied = '';
+  live.stream = stream; live.box = null; live.flipped = null; live.last = ''; live.stable = 0; live.bad = 0; live.applied = '';
   const v = live.video = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = stream; await v.play().catch(() => {});
   stream.getVideoTracks()[0].addEventListener('ended', stopLive);
   $('livestart').hidden = true; $('livestop').hidden = false;
@@ -872,15 +874,18 @@ function liveTick() {
     }
     const r = V.read(c, live.box);
     let board = r.board.map(p => p ? (p.color === 'w' ? 0 : 8) | ' PNBRQK'.indexOf(p.type) : 0);
-    const kings = board.filter(x => x === 6).length === 1 && board.filter(x => x === 14).length === 1;
-    if (!kings) { if (++live.bad >= 3) { live.box = null; live.bad = 0; } liveMsg('Board is partly hidden or moving. Keep the whole board visible.', true); return; }
+    const kings = r.plausible && board.filter(x => x === 6).length === 1 && board.filter(x => x === 14).length === 1;
+    if (!kings) { if (!r.plausible || ++live.bad >= 3) { live.box = null; live.bad = 0; } liveMsg('Board is partly hidden or moving. Keep the whole board visible.', true); return; }
     live.bad = 0;
-    if (r.flipped) board = board.reverse();
+    // trust the board's coordinate labels; without them keep the side we already settled on
+    let flipped = r.labels ? r.labels < 0 : live.flipped !== null ? live.flipped : r.flipped;
+    live.flipped = flipped;
+    if (flipped) board = board.reverse();
     const k = boardKey(board);
     if (k !== live.last) { live.last = k; live.stable = 1; return; }
     if (++live.stable < 2 || k === live.applied) return; // wait for the same reading twice (pieces stop moving)
     live.applied = k;
-    applyLiveBoard(board, r.flipped);
+    applyLiveBoard(board, flipped);
   } finally { live.busy = false; }
 }
 function applyLiveBoard(board, flipped) {
@@ -930,7 +935,7 @@ $('liveturn').addEventListener('click', () => {
   try { const p = new E.Pos(fen); if (p.inCheck(turn ^ 1)) { liveMsg('It can\u2019t be that side\u2019s turn: the other king is in check.', true); return; } } catch (e) { return; }
   resetJobs(); S.start = fen; S.moves = []; rebuild(); afterChange();
 });
-$('liverelocate').addEventListener('click', () => { live.box = null; live.last = ''; live.applied = ''; liveMsg('Looking for the board again\u2026'); });
+$('liverelocate').addEventListener('click', () => { live.box = null; live.flipped = null; live.last = ''; live.applied = ''; liveMsg('Looking for the board again\u2026'); });
 
 // ================= game review & pattern profile =================
 const CATS = {
@@ -1060,8 +1065,9 @@ function summarise(start, moves, color) {
 }
 function loadReviews() { try { return JSON.parse(localStorage.getItem('cc-reviews') || '[]'); } catch (e) { return []; } }
 function saveReview(r) {
-  const list = loadReviews(); const slim = { ...r, items: r.items.filter(c => c.cat).map(c => ({ n: c.n, san: c.san, bestSan: c.bestSan, label: c.label, cat: c.cat, phase: c.phase, move: c.move })) };
+  const list = loadReviews(); const slim = { ...r, ts: Date.now(), items: r.items.map(c => ({ n: c.n, san: c.san, bestSan: c.bestSan, label: c.label, cat: c.cat, phase: c.phase, move: c.move, uci: c.uci, best: c.best, why: c.why, loss: c.loss })) };
   list.unshift(slim); try { localStorage.setItem('cc-reviews', JSON.stringify(list.slice(0, 60))); } catch (e) {}
+  window.CCAccount?.changed();
 }
 function reviewProgress(f) { const el = $('revprog'); el.hidden = f >= 1; $('revbar').style.width = Math.round(f * 100) + '%'; $('revpct').textContent = `Analysing every move\u2026 ${Math.round(f * 100)}%`; }
 function startReview(start, moves, color) {

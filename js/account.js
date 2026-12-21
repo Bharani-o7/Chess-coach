@@ -1,0 +1,112 @@
+// Accounts: log in / sign up with Firebase, and keep your progress in the cloud.
+// Progress = your reviewed games ("My games"), your current game and your taught board style.
+// Without a Firebase config (js/firebase-config.js) everything still works, saved in this browser only.
+const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
+const KEYS = ['cc-reviews', 'cc-state', 'cc-cal'];
+const listeners = new Set();
+const A = { ready: false, enabled: !!window.CC_FIREBASE, user: null, status: '', error: '' };
+let fb = null, pushTimer = null, lastPushed = '';
+
+function emit() { for (const fn of listeners) { try { fn(A); } catch (e) {} } }
+function setStatus(s) { A.status = s; emit(); }
+
+async function load() {
+  const base = window.CC_FIREBASE_BASE || SDK;
+  const [app, auth, fs] = await Promise.all([import(base + '/firebase-app.js'), import(base + '/firebase-auth.js'), import(base + '/firebase-firestore.js')]);
+  const a = app.initializeApp(window.CC_FIREBASE);
+  const au = auth.getAuth(a), db = fs.getFirestore(a);
+  if (window.CC_FIREBASE_EMULATOR) { auth.connectAuthEmulator(au, window.CC_FIREBASE_EMULATOR.auth, { disableWarnings: true }); fs.connectFirestoreEmulator(db, '127.0.0.1', window.CC_FIREBASE_EMULATOR.firestore); }
+  return { auth, fs, au, db };
+}
+
+// ---- merging local and cloud progress ----
+const revId = g => (g.start || '') + '|' + (g.moves || []).join(' ') + '|' + g.color;
+function mergeReviews(a, b) {
+  const seen = new Set(), out = [];
+  for (const g of [...a, ...b]) { const id = revId(g); if (seen.has(id)) continue; seen.add(id); out.push(g); }
+  out.sort((x, y) => (y.ts || 0) - (x.ts || 0));
+  return out.slice(0, 60);
+}
+const readLocal = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const writeLocal = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} };
+function snapshot() { const o = {}; for (const k of KEYS) o[k] = readLocal(k); return o; }
+
+async function pull(user) {
+  setStatus('Syncing\u2026');
+  const ref = fb.fs.doc(fb.db, 'users', user.uid);
+  const snap = await fb.fs.getDoc(ref);
+  const cloud = snap.exists() ? snap.data() : {};
+  // reviews: keep games from both places
+  let local = []; try { local = JSON.parse(readLocal('cc-reviews') || '[]'); } catch (e) {}
+  let remote = []; try { remote = JSON.parse(cloud['cc-reviews'] || '[]'); } catch (e) {}
+  writeLocal('cc-reviews', JSON.stringify(mergeReviews(remote, local)));
+  // current game and board style: the newer one wins
+  const localTs = +(readLocal('cc-saved-at') || 0), cloudTs = cloud.savedAt || 0;
+  for (const k of ['cc-state', 'cc-cal']) {
+    if (cloud[k] && (cloudTs > localTs || !readLocal(k))) writeLocal(k, cloud[k]);
+  }
+  await push(true);
+  window.dispatchEvent(new CustomEvent('cc-synced', { detail: { fromCloud: cloudTs > localTs } }));
+}
+async function push(now) {
+  if (!fb || !A.user) return;
+  clearTimeout(pushTimer);
+  const go = async () => {
+    const data = snapshot(); const sig = JSON.stringify(data);
+    if (sig === lastPushed) { setStatus('Saved to your account'); return; }
+    const savedAt = Date.now(); writeLocal('cc-saved-at', String(savedAt));
+    try {
+      await fb.fs.setDoc(fb.fs.doc(fb.db, 'users', A.user.uid), { ...data, savedAt, email: A.user.email || '', updated: fb.fs.serverTimestamp() });
+      lastPushed = sig; setStatus('Saved to your account');
+    } catch (e) { setStatus('Couldn\u2019t save to your account (' + (e.code || e.message) + '). It\u2019s still saved here.'); }
+  };
+  if (now) return go();
+  setStatus('Saving\u2026'); pushTimer = setTimeout(go, 2500);
+}
+
+// friendlier error messages
+function nice(e) {
+  const c = (e && e.code) || '';
+  return ({
+    'auth/invalid-email': 'That email address doesn\u2019t look right.',
+    'auth/missing-password': 'Type a password.',
+    'auth/weak-password': 'Use a password with at least 6 characters.',
+    'auth/email-already-in-use': 'There\u2019s already an account with this email. Log in instead.',
+    'auth/invalid-credential': 'Wrong email or password.',
+    'auth/wrong-password': 'Wrong email or password.',
+    'auth/user-not-found': 'No account with this email. Sign up first.',
+    'auth/too-many-requests': 'Too many tries. Wait a minute and try again.',
+    'auth/popup-closed-by-user': 'The Google window was closed before signing in.',
+    'auth/unauthorized-domain': 'This website isn\u2019t allowed to sign in yet. Add it under Authentication > Settings > Authorized domains in Firebase.',
+    'auth/operation-not-allowed': 'This sign-in method is turned off. Turn it on under Authentication > Sign-in method in Firebase.',
+    'auth/network-request-failed': 'No internet connection.'
+  })[c] || (e && e.message) || 'Something went wrong.';
+}
+
+const api = {
+  state: A,
+  onChange(fn) { listeners.add(fn); fn(A); return () => listeners.delete(fn); },
+  changed() { push(false); },
+  async signUp(name, email, pass) { const r = await fb.auth.createUserWithEmailAndPassword(fb.au, email, pass); if (name) await fb.auth.updateProfile(r.user, { displayName: name }); return r.user; },
+  async logIn(email, pass) { return (await fb.auth.signInWithEmailAndPassword(fb.au, email, pass)).user; },
+  async google() { return (await fb.auth.signInWithPopup(fb.au, new fb.auth.GoogleAuthProvider())).user; },
+  async reset(email) { await fb.auth.sendPasswordResetEmail(fb.au, email); },
+  async logOut() { await Promise.race([push(true), new Promise(r => setTimeout(r, 3000))]); await fb.auth.signOut(fb.au); },
+  nice
+};
+window.CCAccount = api;
+
+(async () => {
+  if (!A.enabled) { A.ready = true; emit(); return; }
+  try {
+    fb = await load();
+    fb.auth.onAuthStateChanged(fb.au, async user => {
+      A.user = user; A.ready = true; lastPushed = '';
+      emit();
+      if (user) { try { await pull(user); } catch (e) { setStatus('Couldn\u2019t reach your account (' + (e.code || e.message) + '). Progress is saved here.'); } }
+      else setStatus('');
+    });
+  } catch (e) {
+    A.ready = true; A.enabled = false; A.error = 'Couldn\u2019t load sign-in (' + e.message + ').'; emit();
+  }
+})();

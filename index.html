@@ -15,7 +15,8 @@
 </head>
 <body>
 <header>
-  <div class="toprow"><h1>Chess coach</h1><button type="button" id="install" class="primary" hidden>Install app</button></div>
+  <div class="toprow"><h1>Chess coach</h1><div class="topbtns"><button type="button" id="install" class="primary" hidden>Install app</button><div id="acct" hidden><a href="login.html" class="btnlink" id="acctlogin">Log in</a><a href="login.html#signup" class="btnlink primary" id="acctsignup">Sign up</a></div></div></div>
+  <p id="acctsync" class="small muted" hidden></p>
   <p>Play, ask for the best move, or upload a screenshot of your game. The coach explains every idea in plain words and shows you the way to checkmate.</p>
 </header>
 <main>
@@ -39,7 +40,7 @@
   <div>
     <div role="tablist" aria-label="Coach sections">
       <button type="button" role="tab" data-tab="play" aria-selected="true">Coach</button>
-      <button type="button" role="tab" data-tab="shot" aria-selected="false">Screenshot</button>
+      <button type="button" role="tab" data-tab="shot" aria-selected="false">Read my game</button>
       <button type="button" role="tab" data-tab="mates" aria-selected="false">Checkmates</button>
       <button type="button" role="tab" data-tab="games" aria-selected="false">My games</button>
       <button type="button" role="tab" data-tab="learn" aria-selected="false">Learn</button>
@@ -198,6 +199,24 @@ document.getElementById('piecetable').innerHTML = [
 ].map(([k, n, t]) => `<tr><td><img alt="" src="${PIECES[k]}"></td><td><strong>${n}</strong><br>${t}</td></tr>`).join('');
 </script>
 <script src="js/app.js"></script>
+<script src="js/firebase-config.js"></script>
+<script type="module" src="js/account.js"></script>
+<script type="module">
+// account button in the header, and keep progress synced
+const wait = setInterval(() => {
+  if (!window.CCAccount) return; clearInterval(wait);
+  const acct = document.getElementById('acct'), sync = document.getElementById('acctsync');
+  window.CCAccount.onChange(s => {
+    acct.hidden = s.ready && !s.enabled; // accounts stay hidden until Firebase is set up
+    if (!s.user) { acct.innerHTML = '<a href="login.html" class="btnlink">Log in</a><a href="login.html#signup" class="btnlink primary">Sign up</a>'; sync.hidden = true; return; }
+    const name = s.user.displayName || (s.user.email || '').split('@')[0] || 'You';
+    acct.innerHTML = `<a href="login.html" class="btnlink acctchip" title="Your account"><span class="avatar"></span><span class="nm"></span></a>`;
+    acct.querySelector('.avatar').textContent = name.charAt(0).toUpperCase(); acct.querySelector('.nm').textContent = name;
+    sync.hidden = !s.status; sync.textContent = s.status;
+  });
+}, 30);
+window.addEventListener('cc-synced', e => { if (e.detail && e.detail.fromCloud && !sessionStorage.getItem('cc-reloaded')) { sessionStorage.setItem('cc-reloaded', '1'); location.reload(); } });
+</script>
 <script>
 // Installable app: offline support and an "Install app" button
 if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
