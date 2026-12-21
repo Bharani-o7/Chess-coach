@@ -256,8 +256,82 @@ function renderBoard() {
   }
   boardEl.innerHTML = html;
   boardEl.setAttribute('aria-label', 'Chess board, ' + (pos.side ? 'Black' : 'White') + ' to move');
+  animateLast();
   drawArrows();
   renderEval();
+}
+// ---- move animation: pieces glide, captures burst ----
+let animKey = null;
+const fxLayer = (() => { const d = document.createElement('div'); d.id = 'fx'; d.setAttribute('aria-hidden', 'true'); document.body.appendChild(d); return d; })();
+function animateLast() {
+  const k = key(), prev = animKey; animKey = k;
+  const n = S.moves.length;
+  if (editing || prev === null || !n || prev !== key(n - 1)) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const p = new E.Pos(S.start); for (const u of S.moves.slice(0, n - 1)) p.make(p.fromUci(u));
+  const m = p.fromUci(S.moves[n - 1]); if (!m) return;
+  const f = E.mFrom(m), t = E.mTo(m), fl = E.mFlag(m);
+  const capSq = fl & 2 ? (p.side ? t + 16 : t - 16) : t;
+  const captured = fl & 1 ? p.b[capSq] : 0;
+  const moved = p.b[f];
+  const glides = [[f, t, moved]];
+  if ((moved & 7) === 6 && (fl & 4)) { const rs = { 6: [7, 5], 2: [0, 3], 118: [119, 117], 114: [112, 115] }[t]; if (rs) glides.push([rs[0], rs[1], p.b[rs[0]]]); }
+  const dur = 240;
+  if (captured) burst(capSq, captured, dur * 0.8);
+  for (const [a, b, pc] of glides) glide(a, b, pc, dur);
+}
+function sqRect(s) { const el = boardEl.querySelector(`[data-sq="${s}"]`); return el ? el.getBoundingClientRect() : null; }
+function glide(a, b, pc, dur) {
+  const ra = sqRect(a), rb = sqRect(b), dest = boardEl.querySelector(`[data-sq="${b}"] img`);
+  if (!ra || !rb || !dest) return;
+  const img = document.createElement('img');
+  img.src = dest.src; img.className = 'fxpiece';
+  Object.assign(img.style, { left: rb.left + rb.width * 0.03 + 'px', top: rb.top + rb.height * 0.03 + 'px', width: rb.width * 0.94 + 'px', height: rb.height * 0.94 + 'px' });
+  fxLayer.appendChild(img); dest.style.visibility = 'hidden';
+  const dx = ra.left - rb.left, dy = ra.top - rb.top;
+  const an = img.animate([
+    { transform: `translate(${dx}px,${dy}px) scale(1)` },
+    { transform: `translate(${dx * 0.5}px,${dy * 0.5}px) scale(1.12)`, offset: 0.5 },
+    { transform: 'translate(0,0) scale(1)' }
+  ], { duration: dur, easing: 'cubic-bezier(.3,.7,.3,1)' });
+  an.onfinish = an.oncancel = () => { img.remove(); dest.style.visibility = ''; };
+}
+function burst(s, pc, delay = 0) {
+  const r = sqRect(s); if (!r) return;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2, w = r.width;
+  const wrap = document.createElement('div'); wrap.className = 'fxburst';
+  Object.assign(wrap.style, { left: cx + 'px', top: cy + 'px' });
+  // the taken piece spins away
+  const ghost = document.createElement('img'); ghost.src = PIECES[PIECE_KEY(pc)]; ghost.className = 'fxghost';
+  Object.assign(ghost.style, { width: w * 0.9 + 'px', height: w * 0.9 + 'px', left: -w * 0.45 + 'px', top: -w * 0.45 + 'px' });
+  wrap.appendChild(ghost);
+  const dir = Math.random() < 0.5 ? -1 : 1;
+  ghost.animate([
+    { transform: 'translate(0,0) rotate(0) scale(1)', opacity: 1, filter: 'brightness(1)' },
+    { transform: `translate(${dir * w * 0.25}px,${-w * 0.35}px) rotate(${dir * 25}deg) scale(1.15)`, opacity: 1, filter: 'brightness(1.8)', offset: 0.3 },
+    { transform: `translate(${dir * w * 0.7}px,${w * 0.5}px) rotate(${dir * 140}deg) scale(0.3)`, opacity: 0, filter: 'brightness(1)' }
+  ], { duration: 650, delay, easing: 'cubic-bezier(.4,0,.6,1)', fill: 'both' });
+  // shockwave ring
+  const ring = document.createElement('i'); ring.className = 'fxring';
+  Object.assign(ring.style, { width: w + 'px', height: w + 'px', left: -w / 2 + 'px', top: -w / 2 + 'px' });
+  wrap.appendChild(ring);
+  ring.animate([{ transform: 'scale(.2)', opacity: 0 }, { transform: 'scale(.2)', opacity: 0.9, offset: 0.01 }, { transform: 'scale(1.6)', opacity: 0 }], { duration: 480, delay, easing: 'ease-out', fill: 'both' });
+  // sparks
+  const colors = (pc >> 3) ? ['#ffd36b', '#ff8a3d', '#fff2c4'] : ['#ffd36b', '#ffffff', '#9cc7ff'];
+  for (let i = 0; i < 14; i++) {
+    const sp = document.createElement('i'); sp.className = 'fxspark';
+    const size = w * (0.05 + Math.random() * 0.05);
+    Object.assign(sp.style, { width: size + 'px', height: size + 'px', left: -size / 2 + 'px', top: -size / 2 + 'px', background: colors[i % colors.length] });
+    wrap.appendChild(sp);
+    const ang = (i / 14) * Math.PI * 2 + Math.random() * 0.4, dist = w * (0.6 + Math.random() * 0.6);
+    sp.animate([{ transform: 'translate(0,0) scale(0)', opacity: 0 }, { transform: 'translate(0,0) scale(1)', opacity: 1, offset: 0.01 }, { transform: `translate(${Math.cos(ang) * dist}px,${Math.sin(ang) * dist}px) scale(.2)`, opacity: 0 }],
+      { duration: 500 + Math.random() * 250, delay, easing: 'cubic-bezier(.1,.8,.3,1)', fill: 'both' });
+  }
+  fxLayer.appendChild(wrap);
+  // the capturing piece lands with a little thump
+  const board = boardEl.closest('.boardwrap') || boardEl;
+  board.animate([{ transform: 'translate(0,0)' }, { transform: 'translate(2px,-1px)' }, { transform: 'translate(-2px,1px)' }, { transform: 'translate(0,0)' }], { duration: 180, delay });
+  setTimeout(() => wrap.remove(), 900 + delay);
 }
 function arrow(fromSq, toSq, color, w = 0.16) {
   const c = s => { const i = sqToIdx(s); return [i % 8 + 0.5, ((i / 8) | 0) + 0.5]; };
@@ -942,19 +1016,47 @@ function classify(start, moves, n) {
   let npm = 0; for (let s = 0; s < 128; s++) { if (s & 0x88) { s += 7; continue; } const t = p.b[s] & 7; if (t > 1 && t < 6) npm += E.VAL[t]; }
   const phase = npm <= 2600 ? 'end' : p.full <= 12 ? 'opening' : 'middle';
   const acc = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * Math.max(0, winPct(cp(before.score)) - winPct(cp(played)))) - 3.1669));
-  const why = cat && bestM ? (E.explain(p, bestM)[0] || '') : '';
-  return { n, side: p.side, san, bestSan, label, cat, phase, loss, acc, move: p.full, why };
+  // a graded move can't score better than its grade allows
+  const cap = { Blunder: 20, 'Missed mate': 25, Mistake: 50, Inaccuracy: 75 }[label];
+  const acc2 = cap !== undefined ? Math.min(acc, cap) : acc;
+  const why = cat ? reasonFor(cat, { p, start, moves, n, san, bestSan, bestM, before, after, pm, bm }) : '';
+  return { n, side: p.side, san, bestSan, label, cat, phase, loss, acc: acc2, move: p.full, why, uci: moves[n - 1], best: before.best || '' };
+}
+const lc = t => t ? t.charAt(0).toLowerCase() + t.slice(1) : '';
+// the reason always matches the kind of mistake
+function reasonFor(cat, o) {
+  const { p, start, moves, n, san, bestSan, bestM, before, after, pm, bm } = o;
+  const q = new E.Pos(start); for (const u of moves.slice(0, n)) q.make(q.fromUci(u));
+  const rm = after.best ? q.fromUci(after.best) : 0, rSan = rm ? q.san(rm) : '';
+  const bestWhy = bestM ? (E.explain(p, bestM)[0] || '') : '';
+  if (cat === 'intomate') return `After ${san} your opponent has checkmate in ${-pm}${rSan ? ', starting with ' + rSan : ''}.${bestSan ? ` ${bestSan} kept your king safe.` : ''}`;
+  if (cat === 'missmate') return `${bestSan} would have forced checkmate in ${bm}.`;
+  if (cat === 'hang') {
+    if (rm && (E.mFlag(rm) & 1)) { const t = E.mFlag(rm) & 2 ? 1 : q.b[E.mTo(rm)] & 7; return `${san} leaves your ${NAMES[t].toLowerCase()} unprotected: they answer ${rSan} and win it.${bestSan ? ` ${bestSan} was safer.` : ''}`; }
+    return `${san} gives away material${rSan ? ' after ' + rSan : ''}.${bestSan ? ` ${bestSan} was safer.` : ''}`;
+  }
+  if (cat === 'tactic') return `${bestSan} wins material: ${lc(bestWhy)}`;
+  if (cat === 'threat') {
+    let ts = ''; if (before.threat && before.threat.best) { const z = new E.Pos(start); for (const u of moves.slice(0, n - 1)) z.make(z.fromUci(u)); z.makeNull(); const tm = z.fromUci(before.threat.best); if (tm) ts = z.san(tm); }
+    return `They were threatening ${ts || 'something'}, and ${san} didn\u2019t stop it.${bestSan ? ` ${bestSan} dealt with it.` : ''}`;
+  }
+  return `${bestSan} was better: ${lc(bestWhy)}`;
 }
 function summarise(start, moves, color) {
   const items = []; for (let n = 1; n <= moves.length; n++) { const c = classify(start, moves, n); if (c && c.side === color) items.push(c); }
   const counts = { Best: 0, Good: 0, Inaccuracy: 0, Mistake: 0, Blunder: 0, 'Missed mate': 0 };
   const cats = {}, phases = { opening: 0, middle: 0, end: 0 }, phaseMoves = { opening: 0, middle: 0, end: 0 };
   for (const c of items) { counts[c.label]++; phaseMoves[c.phase]++; if (c.cat) { cats[c.cat] = (cats[c.cat] || 0) + 1; phases[c.phase]++; } }
-  const accuracy = items.length ? Math.round(items.reduce((a, c) => a + c.acc, 0) / items.length) : 0;
+  // like the big chess sites: mix the plain average with the harmonic mean so blunders weigh heavily
+  const mean = items.length ? items.reduce((a, c) => a + c.acc, 0) / items.length : 0;
+  const harm = items.length ? items.length / items.reduce((a, c) => a + 1 / Math.max(5, c.acc), 0) : 0;
+  const accuracy = Math.round((mean + harm) / 2);
+  // white-side evaluation after every move, for the graph
+  const evals = []; { const z = new E.Pos(start); for (let i = 0; i <= moves.length; i++) { const a = cache.get(rKey(start, moves, i)); let v = a ? (a.over === 'checkmate' ? -E.MATE : a.score) : 0; v = cp(v); evals.push(z.side ? -v : v); if (i < moves.length) z.make(z.fromUci(moves[i])); } }
   const p = new E.Pos(start); const open = []; for (const u of moves.slice(0, 6)) { const m = p.fromUci(u); open.push(p.san(m)); p.make(m); }
   const fin = new E.Pos(start); for (const u of moves) fin.make(fin.fromUci(u));
   const st = fin.status(); const result = st === 'checkmate' ? (fin.side === color ? 'Lost by checkmate' : 'Won by checkmate') : st ? 'Draw' : '';
-  return { date: new Date().toLocaleDateString(), color, plies: moves.length, accuracy, counts, cats, phases, phaseMoves, opening: open.join(' '), result, items, start, moves };
+  return { evals, date: new Date().toLocaleDateString(), color, plies: moves.length, accuracy, counts, cats, phases, phaseMoves, opening: open.join(' '), result, items, start, moves };
 }
 function loadReviews() { try { return JSON.parse(localStorage.getItem('cc-reviews') || '[]'); } catch (e) { return []; } }
 function saveReview(r) {
@@ -979,8 +1081,108 @@ function renderReview(r, el = $('revout'), post = false) {
   const key = r.items.filter(c => c.cat).sort((a, b) => b.loss - a.loss).slice(0, 6);
   const cnt = r.counts;
   el.innerHTML = `${post ? postIntro(r) : ''}<section class="card"><div class="revhead"><div><span class="lbl">Your accuracy</span><p class="acc">${r.accuracy}%</p></div><div class="muted">${r.color ? 'Black' : 'White'} · ${Math.ceil(r.plies / 2)} moves${r.result ? ' · ' + esc(r.result) : ''}<br>${esc(r.opening)}</div></div>
-    <div class="chips">${['Best', 'Good', 'Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].map(k => `<span class="chip c-${k.replace(' ', '')}"><b>${cnt[k]}</b> ${k}</span>`).join('')}</div></section>
-    <section class="card"><h3>Key moments</h3>${key.length ? `<ul class="moments">${key.map(c => `<li><button type="button" data-moment="${c.n}"><span class="lab c-${c.label.replace(' ', '')}">${esc(c.label)}</span> ${c.move}${c.side ? '\u2026' : '.'} ${esc(c.san)}<span class="muted"> · better ${esc(c.bestSan)} · ${esc(CATS[c.cat].name.toLowerCase())}</span>${post && c.why ? `<span class="why">Why ${esc(c.bestSan)}: ${esc(c.why)}</span>` : ''}</button></li>`).join('')}</ul><p class="small">Tap a moment to go back to that position and see the coach\u2019s move explained.</p>` : '<p class="muted">No mistakes worth showing. Well played.</p>'}</section>${post ? lessons(r) + '<div class="row"><button type="button" id="again" class="primary">Play again</button></div>' : ''}`;
+    <div class="chips">${['Best', 'Good', 'Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].map(k => `<span class="chip c-${k.replace(' ', '')}"><b>${cnt[k]}</b> ${k}</span>`).join('')}</div></section>${r.moves && r.items && r.items.length && r.items[0].uci ? '<section class="card replay"><h3>Replay your game</h3><div class="rp-wrap"></div></section>' : ''}
+    <section class="card"><h3>Key moments</h3>${key.length ? `<ul class="moments">${key.map(c => `<li><button type="button" data-moment="${c.n}"><span class="lab c-${c.label.replace(' ', '')}">${esc(c.label)}</span> ${c.move}${c.side ? '\u2026' : '.'} ${esc(c.san)}<span class="muted"> · better ${esc(c.bestSan)} · ${esc(CATS[c.cat].name.toLowerCase())}</span>${c.why ? `<span class="why">${esc(c.why)}</span>` : ''}</button></li>`).join('')}</ul><p class="small">Tap a moment to go back to that position and see the coach\u2019s move explained.</p>` : '<p class="muted">No mistakes worth showing. Well played.</p>'}</section>${post ? lessons(r) + '<div class="row"><button type="button" id="again" class="primary">Play again</button></div>' : ''}`;
+  const rw = el.querySelector('.rp-wrap'); if (rw) mountReplay(rw, r);
+}
+// ---- animated replay of a reviewed game ----
+const GRADE = { Best: ['\u2605', 'Best'], Good: ['\u2713', 'Good'], Inaccuracy: ['?!', 'Inaccuracy'], Mistake: ['?', 'Mistake'], Blunder: ['??', 'Blunder'], 'Missed mate': ['#?', 'Missedmate'] };
+function mountReplay(root, r) {
+  const start = r.start, moves = r.moves, user = r.color, flip = user === 1;
+  const byN = new Map(r.items.map(c => [c.n, c]));
+  root.innerHTML = `<div class="rp-board"><div class="rp-sqs">${Array.from({ length: 64 }, (_, i) => `<i class="${((i >> 3) + i) & 1 ? 'd' : 'l'}"></i>`).join('')}</div><div class="rp-pcs"></div><svg class="rp-arrows" viewBox="0 0 8 8"></svg><div class="rp-badge" hidden></div></div>
+    <div class="rp-side"><div class="rp-info"></div>
+    <div class="rp-ctrl"><button type="button" data-rp="first" aria-label="Start">\u23ee</button><button type="button" data-rp="prev" aria-label="Back">\u25c0</button><button type="button" data-rp="play" class="primary" aria-label="Play">\u25b6 Play</button><button type="button" data-rp="next" aria-label="Forward">\u25b6</button><button type="button" data-rp="last" aria-label="End">\u23ed</button></div>
+    <label class="check small"><input type="checkbox" class="rp-only"> Only stop at my mistakes</label></div>
+    <svg class="rp-graph" viewBox="0 0 400 90" preserveAspectRatio="none" aria-label="Who was better through the game"></svg>
+    <div class="rp-strip"></div>`;
+  const pcs = root.querySelector('.rp-pcs'), arrows = root.querySelector('.rp-arrows'), badge = root.querySelector('.rp-badge'), info = root.querySelector('.rp-info'), strip = root.querySelector('.rp-strip'), graph = root.querySelector('.rp-graph');
+  const xy = s => { const r0 = s >> 4, f = s & 7; return flip ? [7 - f, r0] : [f, 7 - r0]; };
+  let els = new Map(); // square -> img
+  let ply = 0, timer = null;
+  const place = (img, s) => { const [x, y] = xy(s); img.style.transform = `translate(${x * 100}%,${y * 100}%)`; };
+  function build(n) {
+    const p = new E.Pos(start); for (const u of moves.slice(0, n)) p.make(p.fromUci(u));
+    pcs.innerHTML = ''; els = new Map();
+    for (let s = 0; s < 128; s++) { if (s & 0x88) { s += 7; continue; } const pc = p.b[s]; if (!pc) continue; const img = document.createElement('img'); img.src = PIECES[PIECE_KEY(pc)]; img.alt = ''; img.className = 'nt'; place(img, s); pcs.appendChild(img); els.set(s, img); }
+    requestAnimationFrame(() => pcs.querySelectorAll('img.nt').forEach(i => i.classList.remove('nt')));
+  }
+  function stepForward(n) { // animate move n (1-based) from position n-1
+    const p = new E.Pos(start); for (const u of moves.slice(0, n - 1)) p.make(p.fromUci(u));
+    const m = p.fromUci(moves[n - 1]); if (!m) { build(n); return; }
+    const f = E.mFrom(m), t = E.mTo(m), fl = E.mFlag(m), pr = E.mPromo(m);
+    const capSq = fl & 2 ? (p.side ? t + 16 : t - 16) : t;
+    const victim = els.get(capSq);
+    if (fl & 1 && victim) { els.delete(capSq); victim.classList.add('rp-dead'); setTimeout(() => victim.remove(), 600); }
+    const mover = els.get(f); els.delete(f);
+    if (mover) { place(mover, t); els.set(t, mover); mover.classList.add('rp-moving'); setTimeout(() => mover.classList.remove('rp-moving'), 320); if (pr) mover.src = PIECES[PIECE_KEY(pr | (p.side << 3))]; }
+    if ((p.b[f] & 7) === 6 && (fl & 4)) { const rs = { 6: [7, 5], 2: [0, 3], 118: [119, 117], 114: [112, 115] }[t]; const rk = rs && els.get(rs[0]); if (rk) { els.delete(rs[0]); place(rk, rs[1]); els.set(rs[1], rk); } }
+  }
+  function arrowSvg(u, cls) {
+    const a = xy(E.sqFrom(u.slice(0, 2))), b = xy(E.sqFrom(u.slice(2, 4)));
+    const x1 = a[0] + .5, y1 = a[1] + .5, x2 = b[0] + .5, y2 = b[1] + .5, dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy), ux = dx / L, uy = dy / L, hx = x2 - ux * .4, hy = y2 - uy * .4;
+    return `<g class="${cls}"><line x1="${x1}" y1="${y1}" x2="${hx}" y2="${hy}"/><path d="M${x2} ${y2}L${hx - uy * .32} ${hy + ux * .32}L${hx + uy * .32} ${hy - ux * .32}Z"/></g>`;
+  }
+  function show(n, animate) {
+    if (animate && n === ply + 1) stepForward(n); else build(n);
+    ply = n;
+    const c = byN.get(n);
+    arrows.innerHTML = '';
+    badge.hidden = true;
+    let html;
+    if (!n) html = `<p class="muted">Start position. Press play to watch your game move by move.</p>`;
+    else {
+      const p = new E.Pos(start); for (const u of moves.slice(0, n - 1)) p.make(p.fromUci(u)); const m = p.fromUci(moves[n - 1]);
+      const label = `${p.full}${p.side ? '\u2026' : '.'} ${m ? p.san(m) : ''}`;
+      if (c) {
+        const g = GRADE[c.label] || ['', c.label];
+        const [bx, by] = xy(E.sqFrom(moves[n - 1].slice(2, 4)));
+        badge.className = `rp-badge g-${g[1]}`; badge.textContent = g[0]; badge.style.left = `${(bx + 1) * 12.5}%`; badge.style.top = `${by * 12.5}%`;
+        badge.hidden = false; badge.style.animation = 'none'; void badge.offsetWidth; badge.style.animation = '';
+        if (c.best && c.best !== c.uci && c.label !== 'Best') arrows.innerHTML = arrowSvg(c.best, 'better');
+        html = `<p class="rp-move"><span class="lab c-${g[1]}">${esc(c.label)}</span> ${esc(label)}</p>${c.why ? `<p>${esc(c.why)}</p>` : c.label === 'Best' ? '<p class="muted">The move the coach would play.</p>' : c.label === 'Good' && c.bestSan ? `<p class="muted">Fine. ${esc(c.bestSan)} was slightly better.</p>` : ''}${arrows.innerHTML ? `<p class="small">Green arrow: the better move, ${esc(c.bestSan)}.</p>` : ''}`;
+      } else html = `<p class="rp-move"><span class="muted">Opponent</span> ${esc(label)}</p>`;
+    }
+    info.innerHTML = html;
+    strip.querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.n === n));
+    const on = strip.querySelector('button.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    graph.querySelector('.cur')?.setAttribute('x1', gx(n)); graph.querySelector('.cur')?.setAttribute('x2', gx(n));
+  }
+  // strip of all moves
+  const p0 = new E.Pos(start);
+  strip.innerHTML = moves.map((u, i) => { const m = p0.fromUci(u); const san = m ? p0.san(m) : u; const num = p0.side === 0 ? `${p0.full}.` : ''; const c = byN.get(i + 1); p0.make(m); const g = c ? GRADE[c.label] : null; return `<button type="button" data-n="${i + 1}" class="${c ? 'mine g-' + g[1] : 'theirs'}">${num ? `<small>${num}</small>` : ''}${esc(san)}${g && c.label !== 'Good' && c.label !== 'Best' ? `<b>${g[0]}</b>` : ''}</button>`; }).join('');
+  // advantage graph from your side
+  const ev = (r.evals || []).map(v => user ? -v : v);
+  const N = Math.max(1, moves.length), gx = n => (n / N * 400).toFixed(1), gy = v => (45 - 42 * Math.tanh(v / 400)).toFixed(1);
+  if (ev.length) {
+    const pts = ev.map((v, i) => `${gx(i)},${gy(v)}`).join(' ');
+    const dots = r.items.filter(c => ['Mistake', 'Blunder', 'Missed mate', 'Inaccuracy'].includes(c.label)).map(c => `<circle cx="${gx(c.n)}" cy="${gy(ev[c.n] || 0)}" r="4" class="g-${GRADE[c.label][1]}" data-n="${c.n}"/>`).join('');
+    graph.innerHTML = `<polygon points="0,45 ${pts} 400,45" class="area"/><line x1="0" y1="45" x2="400" y2="45" class="mid"/><polyline points="${pts}" class="ln"/><line class="cur" x1="0" y1="0" x2="0" y2="90"/>${dots}`;
+  }
+  const isStop = n => { const c = byN.get(n); return c && ['Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].includes(c.label); };
+  const onlyBox = root.querySelector('.rp-only');
+  function stop() { clearInterval(timer); timer = null; root.querySelector('[data-rp=play]').textContent = '\u25b6 Play'; }
+  function play() {
+    if (ply >= moves.length) show(0);
+    root.querySelector('[data-rp=play]').textContent = '\u23f8 Pause';
+    timer = setInterval(() => {
+      if (ply >= moves.length) { stop(); return; }
+      if (onlyBox.checked) { let n = ply + 1; while (n < moves.length && !isStop(n)) n++; show(n, n === ply + 1); stop(); return; }
+      show(ply + 1, true);
+      if (isStop(ply)) { stop(); }
+    }, 900);
+  }
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-rp]'), sb = e.target.closest('.rp-strip button'), dot = e.target.closest('circle[data-n]');
+    if (sb || dot) { stop(); const n = +(sb || dot).dataset.n; show(n, n === ply + 1); return; }
+    if (!b) return;
+    const a = b.dataset.rp;
+    if (a === 'play') { timer ? stop() : play(); return; }
+    stop();
+    if (a === 'first') show(0); else if (a === 'last') show(moves.length); else if (a === 'prev') show(Math.max(0, ply - 1)); else if (a === 'next' && ply < moves.length) show(ply + 1, true);
+  });
+  graph.addEventListener('click', e => { if (e.target.closest('circle')) return; const rc = graph.getBoundingClientRect(); stop(); show(Math.round((e.clientX - rc.left) / rc.width * N)); });
+  show(0);
 }
 function postIntro(r) {
   return `<section class="card sug"><span class="lbl">After the game</span><h3>${esc(r.result || 'Game finished')}</h3><p>Here is how you played and what to take from this game.</p></section>`;
