@@ -1142,8 +1142,8 @@ function summarise(start, moves, color) {
 function loadReviews() { try { return JSON.parse(localStorage.getItem('cc-reviews') || '[]'); } catch (e) { return []; } }
 function saveReview(r) {
   const list = loadReviews(); const slim = { ...r, ts: Date.now(), items: r.items.map(c => ({ n: c.n, san: c.san, bestSan: c.bestSan, label: c.label, cat: c.cat, phase: c.phase, move: c.move, uci: c.uci, best: c.best, why: c.why, loss: c.loss })) };
-  list.unshift(slim); try { localStorage.setItem('cc-reviews', JSON.stringify(list.slice(0, 60))); } catch (e) {}
-  window.CCAccount?.changed();
+  list.unshift(slim);
+  if (window.CCHistory) window.CCHistory.store(list); else { try { localStorage.setItem('cc-reviews', JSON.stringify(list.slice(0, 60))); } catch (e) {} window.CCAccount?.changed(); }
 }
 function reviewProgress(f) { const el = $('revprog'); el.hidden = f >= 1; $('revbar').style.width = Math.round(f * 100) + '%'; $('revpct').textContent = `Analysing every move\u2026 ${Math.round(f * 100)}%`; }
 function startReview(start, moves, color) {
@@ -1151,7 +1151,7 @@ function startReview(start, moves, color) {
   if (!moves.length) { $('revmsg').textContent = 'There are no moves to review yet.'; return; }
   $('revmsg').textContent = ''; $('revout').innerHTML = ''; reviewProgress(0);
   analyseLine(start, moves, () => {
-    const r = summarise(start, moves, color); review.result = r; saveReview(r);
+    const r = summarise(start, moves, color); r.kind = 'pasted'; review.result = r; saveReview(r);
     renderReview(r); renderPatterns();
   });
 }
@@ -1500,6 +1500,9 @@ function startPostReview() {
       if (S.mode === 'online' && ON.game) r.result = onlineResultText().replace(/\.$/, '');
       else if (S.timeout != null) r.result = S.timeout === S.user ? 'Lost on time' : 'Won on time';
       else if (!r.result && S.ended) r.result = 'You stopped the game';
+      r.kind = S.mode === 'online' ? 'friend' : 'computer';
+      r.opp = S.mode === 'online' ? oppName() : 'Computer · ' + (LEVELS[Math.min(S.level, LEVELS.length - 1)] || LEVELS[0]).name;
+      r.tc = CLK.tc ? tcLabel(CLK.tc) : 'No clock';
       review.result = r; saveReview(r); renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); return;
     }
     const kk = rKey(start, moves, n);
@@ -1527,9 +1530,9 @@ function renderPatterns() {
     <section class="card"><h3>Mistakes you repeat</h3>${bars(cats, Object.fromEntries(Object.entries(CATS).map(([k, v]) => [k, v.name])), 'badbar')}</section>
     <section class="card"><h3>Where they happen</h3>${bars(phases, PHASES)}</section>
     ${top.length ? `<section class="card sug"><span class="lbl">What to work on</span><ol class="todo">${top.slice(0, 3).map(k => `<li><strong>${esc(CATS[k].name)}.</strong> ${esc(CATS[k].tip)}</li>`).join('')}${phases[worstPhase] ? `<li><strong>Your ${PHASES[worstPhase].toLowerCase()} needs the most care.</strong> ${worstPhase === 'opening' ? 'Read the opening rules in Learn and watch the traps in Checkmates.' : worstPhase === 'end' ? 'Practise the endgame drills until mating with a rook or queen is automatic.' : 'Slow down in complicated positions and check every capture before you move.'}</li>` : ''}</ol></section>` : ''}
-    <button type="button" id="clearrev">Clear my history</button>`;
+    <button type="button" id="clearrev">Clear my history (starred games stay)</button>`;
 }
-$('patternsout').addEventListener('click', e => { if (e.target.id === 'clearrev') { try { localStorage.removeItem('cc-reviews'); } catch (er) {} renderPatterns(); } });
+$('patternsout').addEventListener('click', e => { if (e.target.id === 'clearrev') { const keep = loadReviews().filter(g => g.saved); try { localStorage.setItem('cc-reviews', JSON.stringify(keep)); } catch (er) {} window.CCAccount?.changed(); renderPatterns(); } });
 document.querySelectorAll('[data-revcolor]').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('[data-revcolor]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); }));
 const revColor = () => +(document.querySelector('[data-revcolor][aria-pressed=true]')?.dataset.revcolor || 0);
 $('revpaste').addEventListener('click', () => {
@@ -1557,5 +1560,14 @@ function start(d) {
   window.claude?.hot?.snapshot?.(() => save());
 }
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
+// open a saved game from the account page (login.html links to ./#replay=<ts>)
+function openReplayFromHash() {
+  const m = /^#replay=(\d+)/.exec(location.hash); if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const r = loadReviews().find(g => String(g.ts) === m[1]);
+  if (r && r.moves && r.items && r.items.length && r.items[0].uci) enterReview(r, 0);
+}
+openReplayFromHash(); addEventListener('hashchange', openReplayFromHash);
+addEventListener('cc-synced', () => { if (/^#replay=/.test(location.hash)) openReplayFromHash(); });
 window.__cc = { quietGame, tcGet, openOnline, onlineUpdate, get onlineId() { return S.mode === 'online' ? ON.id : null; }, applyLiveBoard, live, S, E, V, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
 }

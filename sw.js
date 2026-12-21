@@ -1,7 +1,7 @@
 // Offline support: keeps the app's files so it opens without internet.
 // Bump VERSION whenever you change any file, so installed copies update.
-const VERSION = 'chess-coach-v13';
-const FILES = ['./', 'index.html', 'css/style.css', 'js/engine.js', 'js/vision.js', 'js/data.js', 'js/app.js', 'js/update.js', 'js/account.js', 'js/friends.js', 'js/firebase-config.js', 'login.html',
+const VERSION = 'chess-coach-v16';
+const FILES = ['./', 'index.html', 'css/style.css', 'js/engine.js', 'js/vision.js', 'js/data.js', 'js/app.js', 'js/update.js', 'js/history.js', 'js/account.js', 'js/friends.js', 'js/firebase-config.js', 'login.html',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -23,4 +23,19 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
   );
+});
+
+// tapping a "friend is online" alert opens the app
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const c = list.find(x => 'focus' in x); return c ? c.focus() : self.clients.openWindow('./');
+  }));
+});
+
+// daily streak reminders sent by the GitHub Actions job (scripts/streak-reminders.mjs) through Firebase Cloud Messaging
+self.addEventListener('push', e => {
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch (er) { d = { notification: { body: e.data && e.data.text() } }; }
+  const n = d.notification || {}, data = d.data || {};
+  e.waitUntil(self.registration.showNotification(n.title || data.title || 'Chess coach', { body: n.body || data.body || 'Open the coach to keep your streak.', icon: 'icon-192.png', badge: 'icon-192.png', tag: data.tag || 'streak' }));
 });

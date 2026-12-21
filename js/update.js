@@ -2,6 +2,9 @@
 // When you publish a change: bump VERSION in sw.js, and put a line about it in NOTES below.
 (function () {
   const NOTES = {
+    'chess-coach-v16': 'New: tap your name at the top for your profile. Change your name and picture, see your daily streak, your game history and a chart of how you are improving. Friends now show who is online.',
+    'chess-coach-v15': 'New on your profile: your game history, a progress chart that shows whether you are playing better, and starred games kept for good. In Friends you now see who is online and get an alert when a friend comes online.',
+    'chess-coach-v14': 'Tap your name at the top to see every game you played against the computer and friends. Tap one to replay it with the coach, and star the ones you want to keep forever.',
     'chess-coach-v13': 'Play friends online with clocks, draw offers and resign. Clocks (or your own custom time) against the computer too. You now get told when an update is ready.'
   };
   const bar = document.getElementById('updbar');

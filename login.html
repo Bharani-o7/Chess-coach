@@ -40,12 +40,35 @@
     <div class="author"><span>or</span></div>
     <button type="button" id="agoogle" class="googlebtn"><svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continue with Google</button>
     <div id="signedin" hidden>
-      <p class="acctline">Signed in as <b id="who"></b></p>
+      <div class="profhead"><span id="pav"></span><div><p class="profname" id="pname"></p><p class="small muted" id="who"></p></div><button type="button" id="editprof" class="small">Edit profile</button></div>
+      <form id="profform" class="profform" hidden>
+        <label>Your name<input type="text" id="pnamein" maxlength="40" autocomplete="name"></label>
+        <span class="lbl">Profile picture</span>
+        <div id="avgrid" class="avgrid" role="radiogroup" aria-label="Pick a picture"></div>
+        <label class="upload"><input type="file" id="pfile" accept="image/*" hidden><span class="btnlink">&#128247; Upload your own photo</span></label>
+        <p class="authmsg" id="pmsg" role="alert"></p>
+        <div class="row"><button type="submit" class="primary">Save</button><button type="button" id="pcancel">Cancel</button></div>
+      </form>
+      <div class="streakcard" id="streakcard"></div>
       <p class="muted small" id="syncline"></p>
       <div class="row"><a href="./" class="btnlink primary">Go to the coach</a><button type="button" id="alogout">Log out</button></div>
     </div>
   </section>
+  <section class="card histcard" id="history" hidden>
+    <h2>Your games</h2>
+    <div class="seg histtabs" role="group" aria-label="Show games">
+      <button type="button" data-hf="all" aria-pressed="true">All</button>
+      <button type="button" data-hf="computer" aria-pressed="false">Computer</button>
+      <button type="button" data-hf="friend" aria-pressed="false">Friends</button>
+      <button type="button" data-hf="saved" aria-pressed="false">&#9733; Starred</button>
+    </div>
+    <div id="histsum" class="histsum"></div>
+    <div id="progress" class="progress"></div>
+    <ul id="histlist" class="histlist"></ul>
+    <p class="small muted histnote">Tap a game to replay it on the board with every mistake marked. Games are deleted after 6 months unless you star them.</p>
+  </section>
 </main>
+<script src="js/history.js"></script>
 <script src="js/firebase-config.js"></script>
 <script type="module" src="js/account.js"></script>
 <script type="module">
@@ -83,6 +106,117 @@ $('aforgot').addEventListener('click', async () => {
   busy(true); try { await A().reset(email); msg('Check your email for a link to set a new password.', true); } catch (err) { msg(A().nice(err)); } busy(false);
 });
 $('alogout').addEventListener('click', async () => { await A().logOut(); });
+// ---- profile: picture, name, streak, reminders ----
+let pick = null;
+function renderProfile(s) {
+  const name = (s.profile && s.profile.displayName) || s.user.displayName || (s.user.email || '').split('@')[0] || 'You';
+  const av = s.profile ? s.profile.avatar : '';
+  $('pav').innerHTML = window.CCAvatar.html(av, name, 'lg'); $('pname').textContent = name;
+  const st = window.CCStreak.get();
+  const rem = localStorage.getItem('cc-remind') === 'on';
+  $('streakcard').innerHTML = `<div class="streakrow"><span class="flame">\u{1F525}</span><div><b>${st.cur} day${st.cur === 1 ? '' : 's'}</b><span class="small muted"> streak \u00b7 best ${st.best} day${st.best === 1 ? '' : 's'}</span><p class="small muted">${st.today ? 'Today counts. Open the app again tomorrow to make it ' + (st.cur + 1) + '.' : 'Open the coach today to keep it going.'}</p></div></div>
+    <p class="small muted remrow">${rem ? '\u{1F514} Daily reminder is on. <button type="button" class="linkbtn" id="remoff">Turn off</button>' : '<button type="button" class="linkbtn" id="remon">\u{1F514} Remind me every evening to keep my streak</button>'}</p><p class="authmsg" id="remmsg"></p>`;
+}
+function openEditor() {
+  const s = A().state; pick = (s.profile && s.profile.avatar) || '';
+  $('pnamein').value = (s.profile && s.profile.displayName) || s.user.displayName || '';
+  drawGrid(); $('pmsg').textContent = ''; $('profform').hidden = false; $('editprof').hidden = true;
+}
+function drawGrid() {
+  const nm = $('pnamein').value || '?';
+  const opts = [...window.CCAvatar.presets]; if (pick && !opts.includes(pick)) opts.unshift(pick);
+  $('avgrid').innerHTML = opts.map(a => `<button type="button" role="radio" aria-checked="${a === pick}" data-av="${escH(a)}" class="avopt">${window.CCAvatar.html(a, nm)}</button>`).join('');
+}
+$('editprof').addEventListener('click', openEditor);
+$('pcancel').addEventListener('click', () => { $('profform').hidden = true; $('editprof').hidden = false; });
+$('avgrid').addEventListener('click', e => { const b = e.target.closest('[data-av]'); if (!b) return; pick = b.dataset.av; drawGrid(); });
+$('pfile').addEventListener('change', async e => { try { pick = await window.CCAvatar.fromPhoto(e.target.files[0]); drawGrid(); $('pmsg').textContent = ''; } catch (er) { $('pmsg').textContent = er.message; } e.target.value = ''; });
+$('profform').addEventListener('submit', async e => {
+  e.preventDefault(); $('pmsg').textContent = 'Saving\u2026';
+  try { await A().saveProfile({ name: $('pnamein').value, avatar: pick || '' }); $('profform').hidden = true; $('editprof').hidden = false; $('pmsg').textContent = ''; }
+  catch (er) { $('pmsg').textContent = A().nice(er); }
+});
+$('streakcard').addEventListener('click', async e => {
+  if (e.target.id === 'remon') { $('remmsg').textContent = ''; try { const push = await A().enableReminders(); renderProfile(A().state); $('remmsg').classList.add('ok'); $('remmsg').textContent = push ? 'Done. You\u2019ll get a reminder around 7 PM on days you haven\u2019t opened the coach.' : 'Saved. You\u2019ll see reminders once the site owner finishes the notification setup.'; } catch (er) { $('remmsg').textContent = er.message; } }
+  if (e.target.id === 'remoff') { await A().disableReminders().catch(() => {}); renderProfile(A().state); }
+});
+
+// ---- progress charts: are you playing better? ----
+function svgChart(vals, opt) {
+  // vals: [{v, label}] oldest first. opt: {max, kind:'line'|'bar', avg:[...], unit, fmt}
+  const W = 520, H = 170, L = 34, R = 10, T = 12, B = 22, n = vals.length;
+  const max = opt.max || Math.max(1, ...vals.map(d => d.v)), x = i => L + (n === 1 ? (W - L - R) / 2 : i * (W - L - R) / (n - 1)), y = v => T + (H - T - B) * (1 - v / max);
+  const ticks = opt.ticks || [0, max / 2, max];
+  let g = ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" class="cgrid"/><text x="${L - 6}" y="${y(t) + 4}" class="cax" text-anchor="end">${opt.fmt(t)}</text>`).join('');
+  if (opt.kind === 'bar') {
+    const bw = Math.max(3, Math.min(18, (W - L - R) / n - 2));
+    g += vals.map((d, i) => { const cx = n === 1 ? x(0) : L + (i + 0.5) * (W - L - R) / n, h = Math.max(d.v ? 2 : 0, (H - T - B) - (y(d.v) - T)); return `<rect x="${cx - bw / 2}" y="${H - B - h}" width="${bw}" height="${h}" rx="${Math.min(4, bw / 2)}" class="cbar"/><rect x="${cx - (W - L - R) / n / 2}" y="${T}" width="${(W - L - R) / n}" height="${H - T - B}" class="chit" data-tip="${escH(d.label)}: ${opt.fmt(d.v)}"/>`; }).join('');
+  } else {
+    if (opt.avg) g += `<polyline points="${opt.avg.map((v, i) => `${x(i)},${y(v)}`).join(' ')}" class="cavg"/>`;
+    g += `<polyline points="${vals.map((d, i) => `${x(i)},${y(d.v)}`).join(' ')}" class="cline"/>`;
+    g += vals.map((d, i) => `<circle cx="${x(i)}" cy="${y(d.v)}" r="4" class="cdot"/><circle cx="${x(i)}" cy="${y(d.v)}" r="12" class="chit" data-tip="${escH(d.label)}: ${opt.fmt(d.v)}${opt.avg ? ' (trend ' + opt.fmt(opt.avg[i]) + ')' : ''}"/>`).join('');
+  }
+  g += `<text x="${L}" y="${H - 4}" class="cax">oldest</text><text x="${W - R}" y="${H - 4}" class="cax" text-anchor="end">newest</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="${escH(opt.aria)}">${g}</svg>`;
+}
+function renderProgress(games) {
+  const el = $('progress');
+  const list = games.filter(g => typeof g.accuracy === 'number').slice(0, 30).reverse();
+  if (list.length < 3) { el.innerHTML = list.length ? '<p class="small muted">Play 3 or more games to see your progress chart.</p>' : ''; return; }
+  const day = g => g.ts ? new Date(g.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : (g.date || '');
+  const label = g => `${day(g)} vs ${g.opp || 'Computer'}`;
+  const acc = list.map(g => ({ v: g.accuracy, label: label(g) }));
+  const avg = acc.map((_, i) => { const w = acc.slice(Math.max(0, i - 4), i + 1); return Math.round(w.reduce((a, d) => a + d.v, 0) / w.length); });
+  const bl = list.map(g => ({ v: (g.counts && g.counts.Blunder) || 0, label: label(g) }));
+  const half = Math.min(10, Math.floor(list.length / 2)), recent = list.slice(-half), before = list.slice(-2 * half, -half);
+  const mean = (a, f) => a.reduce((s, g) => s + f(g), 0) / a.length;
+  const wr = a => { const d = a.filter(g => outcome(g.result)); return d.length ? Math.round(d.filter(g => outcome(g.result) === 'win').length / d.length * 100) : null; };
+  const dA = mean(recent, g => g.accuracy) - mean(before, g => g.accuracy), dB = mean(recent, g => g.counts?.Blunder || 0) - mean(before, g => g.counts?.Blunder || 0);
+  const better = (dA > 2 ? 1 : dA < -2 ? -1 : 0) + (dB < -0.3 ? 1 : dB > 0.3 ? -1 : 0);
+  const verdict = better > 0 ? 'You\u2019re playing better' : better < 0 ? 'A rougher patch lately' : (Math.abs(dA) > 2 || Math.abs(dB) > 0.3) ? 'Mixed: some things better, some worse' : 'Holding steady';
+  const why = `Your last ${half} games vs the ${half} before: accuracy ${dA >= 0 ? '+' : ''}${dA.toFixed(0)} points, blunders ${dB > 0 ? '+' : ''}${dB.toFixed(1)} per game.`;
+  const wNow = wr(recent), wThen = wr(before);
+  const maxB = Math.max(2, ...bl.map(d => d.v));
+  el.innerHTML = `<div class="verdict ${better > 0 ? 'up' : better < 0 ? 'down' : ''}"><b>${better > 0 ? '\u2197' : better < 0 ? '\u2198' : '\u2192'} ${verdict}</b><span>${why}${wNow != null && wThen != null ? ` Win rate ${wThen}% \u2192 ${wNow}%.` : ''}</span></div>
+    <h3 class="ctitle">Accuracy per game <small>dots = each game, dashed = trend over 5 games</small></h3>${svgChart(acc, { max: 100, ticks: [0, 50, 100], avg, fmt: v => Math.round(v) + '%', aria: 'Accuracy in your last ' + acc.length + ' games' })}
+    <h3 class="ctitle">Blunders per game <small>lower is better</small></h3>${svgChart(bl, { kind: 'bar', max: maxB, ticks: [0, Math.round(maxB / 2), maxB], fmt: v => String(Math.round(v)), aria: 'Blunders in your last ' + bl.length + ' games' })}
+    <details class="ctable"><summary>Show as a table</summary><table><thead><tr><th>Game</th><th>Accuracy</th><th>Blunders</th><th>Result</th></tr></thead><tbody>${list.slice().reverse().map(g => `<tr><td>${escH(label(g))}</td><td>${g.accuracy}%</td><td>${(g.counts && g.counts.Blunder) || 0}</td><td>${escH(g.result || '')}</td></tr>`).join('')}</tbody></table></details>
+    <div id="ctip" class="ctip" hidden></div>`;
+  const tip = $('ctip');
+  el.querySelectorAll('.chit').forEach(h => {
+    const show = () => { const r = h.getBoundingClientRect(), p = el.getBoundingClientRect(); tip.textContent = h.dataset.tip; tip.hidden = false; tip.style.left = Math.max(0, Math.min(p.width - 180, r.left - p.left + r.width / 2 - 90)) + 'px'; tip.style.top = (r.top - p.top - 34) + 'px'; };
+    h.addEventListener('mouseenter', show); h.addEventListener('click', show); h.addEventListener('mouseleave', () => { tip.hidden = true; });
+  });
+}
+// ---- game history (games vs the computer and friends, saved with the coach's review) ----
+let hf = 'all', scrolled = false, showAll = false;
+const escH = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function outcome(res) { const r = (res || '').toLowerCase(); return /won|you win/.test(r) ? 'win' : /lost|you lose/.test(r) ? 'loss' : /draw|stalemate/.test(r) ? 'draw' : ''; }
+function renderHistory() {
+  const all = window.CCHistory ? window.CCHistory.load() : [];
+  const kindOf = g => g.kind || 'computer';
+  const games = all.filter(g => kindOf(g) !== 'pasted' && (hf === 'all' || (hf === 'saved' ? g.saved : kindOf(g) === hf)));
+  const w = games.filter(g => outcome(g.result) === 'win').length, l = games.filter(g => outcome(g.result) === 'loss').length, d = games.filter(g => outcome(g.result) === 'draw').length;
+  const acc = games.length ? Math.round(games.reduce((a, g) => a + (g.accuracy || 0), 0) / games.length) : 0;
+  $('histsum').innerHTML = games.length ? `<div><b>${games.length}</b><span>games</span></div><div><b>${w} / ${d} / ${l}</b><span>won / drawn / lost</span></div><div><b>${acc}%</b><span>average accuracy</span></div>` : '';
+  renderProgress(all.filter(g => kindOf(g) !== 'pasted' && (hf === 'all' || (hf === 'saved' ? g.saved : kindOf(g) === hf))));
+  const shown = showAll ? games : games.slice(0, 10);
+  $('histlist').innerHTML = games.length ? shown.map(g => {
+    const o = outcome(g.result), kind = kindOf(g);
+    const who = g.opp || (kind === 'friend' ? 'A friend' : g.kind ? 'Computer' : 'Earlier game');
+    const when = g.ts ? new Date(g.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : (g.date || '');
+    const can = g.moves && g.moves.length && g.items && g.items.length && g.items[0].uci;
+    const body = `<span class="hres ${o}">${o === 'win' ? 'W' : o === 'loss' ? 'L' : o === 'draw' ? '½' : '·'}</span>
+      <span class="hmain"><b>${kind === 'friend' ? '\u{1F465} ' : '\u{1F916} '}${escH(who)}</b><small>${escH(g.result || 'Game')} · ${g.color ? 'Black' : 'White'} · ${Math.ceil((g.plies || 0) / 2)} moves</small><small>${escH(when)}${g.tc ? ' · \u23F1 ' + escH(g.tc) : ''}</small></span>
+      <span class="hacc"><b>${g.accuracy ?? '-'}%</b><small>accuracy</small></span>`;
+    const star = `<button type="button" class="hstar" data-star="${g.ts}" aria-pressed="${!!g.saved}" title="${g.saved ? 'Starred: kept for good. Tap to unstar' : 'Star to keep this game for good'}" aria-label="${g.saved ? 'Unstar' : 'Star'} this game">${g.saved ? '\u2605' : '\u2606'}</button>`;
+    return `<li>${can ? `<a href="./#replay=${g.ts}" title="Replay this game on the board">${body}<span class="hgo">\u25B6</span></a>` : `<div>${body}</div>`}${star}</li>`;
+  }).join('') + (games.length > shown.length ? `<li><button type="button" class="hmore" data-more>Show all ${games.length} games</button></li>` : '') : `<li class="muted hempty">${hf === 'saved' ? 'No starred games yet. Tap the star next to a game to keep it for good.' : hf === 'friend' ? 'No games with friends yet. Challenge one from the Friends tab.' : 'No games yet. Finish a game against the computer or a friend and it shows up here with the coach\u2019s review.'}</li>`;
+}
+$('histlist').addEventListener('click', e => { if (e.target.closest('[data-more]')) { showAll = true; renderHistory(); return; } const b = e.target.closest('[data-star]'); if (!b) return; window.CCHistory?.setSaved(b.dataset.star, b.getAttribute('aria-pressed') !== 'true'); renderHistory(); });
+document.querySelectorAll('[data-hf]').forEach(b => b.addEventListener('click', () => { hf = b.dataset.hf; document.querySelectorAll('[data-hf]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderHistory(); }));
+addEventListener('cc-synced', () => { if (!$('history').hidden) renderHistory(); });
+addEventListener('storage', e => { if (e.key === 'cc-reviews' && !$('history').hidden) renderHistory(); });
 const wait = setInterval(() => {
   if (!window.CCAccount) return; clearInterval(wait);
   A().onChange(s => {
@@ -93,7 +227,8 @@ const wait = setInterval(() => {
     document.querySelector('.author').hidden = off || !!s.user;
     document.querySelector('.authtabs').hidden = off || !!s.user;
     $('signedin').hidden = !s.user;
-    if (s.user) { $('who').textContent = s.user.displayName ? `${s.user.displayName} (${s.user.email})` : (s.user.email || 'Google account'); $('syncline').textContent = s.status; }
+    $('history').hidden = !s.user; if (s.user) { renderHistory(); if (location.hash === '#games' && !scrolled) { scrolled = true; $('history').scrollIntoView({ block: 'start' }); } }
+    if (s.user) { $('who').textContent = s.user.email || 'Google account'; $('syncline').textContent = s.status; renderProfile(s); }
   });
 }, 30);
 </script>

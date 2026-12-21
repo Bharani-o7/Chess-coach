@@ -10,3 +10,6 @@ window.CC_FIREBASE = {
   messagingSenderId: "796408447193",
   appId: "1:796408447193:web:dee9bae8851e2adb867ec8"
 };
+
+// Daily streak reminders: paste your Web Push key here (Firebase console > Project settings > Cloud Messaging > Web Push certificates > Generate key pair).
+window.CC_VAPID_KEY = '';

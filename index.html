@@ -48,10 +48,10 @@
   <div>
     <div role="tablist" aria-label="Coach sections">
       <button type="button" role="tab" data-tab="play" aria-selected="true">Coach</button>
-      <button type="button" role="tab" data-tab="shot" aria-selected="false">Read my game</button>
       <button type="button" role="tab" data-tab="mates" aria-selected="false">Check&shy;mates</button>
       <button type="button" role="tab" data-tab="games" aria-selected="false">My games</button>
       <button type="button" role="tab" data-tab="friends" aria-selected="false">Friends<b id="friendsbadge" class="tbadge" hidden></b></button>
+      <button type="button" role="tab" data-tab="shot" aria-selected="false">Read my game</button>
       <button type="button" role="tab" data-tab="learn" aria-selected="false">Learn</button>
     </div>
 
@@ -226,6 +226,7 @@ document.getElementById('piecetable').innerHTML = [
   ['w P', 'Pawn', 'Forward one (two on its first move), captures diagonally. Reaching the last rank it promotes, usually to a queen.']
 ].map(([k, n, t]) => `<tr><td><img alt="" src="${PIECES[k]}"></td><td><strong>${n}</strong><br>${t}</td></tr>`).join('');
 </script>
+<script src="js/history.js"></script>
 <script src="js/app.js"></script>
 <script src="js/update.js"></script>
 <script src="js/firebase-config.js"></script>
@@ -239,9 +240,10 @@ const wait = setInterval(() => {
   window.CCAccount.onChange(s => {
     acct.hidden = s.ready && !s.enabled; // accounts stay hidden until Firebase is set up
     if (!s.user) { acct.innerHTML = '<a href="login.html" class="btnlink">Log in</a><a href="login.html#signup" class="btnlink primary">Sign up</a>'; sync.hidden = true; return; }
-    const name = s.user.displayName || (s.user.email || '').split('@')[0] || 'You';
-    acct.innerHTML = `<a href="login.html" class="btnlink acctchip" title="Your account"><span class="avatar"></span><span class="nm"></span></a>`;
-    acct.querySelector('.avatar').textContent = name.charAt(0).toUpperCase(); acct.querySelector('.nm').textContent = name;
+    const name = (s.profile && s.profile.displayName) || s.user.displayName || (s.user.email || '').split('@')[0] || 'You';
+    const st = window.CCStreak ? window.CCStreak.get() : { cur: 0 };
+    acct.innerHTML = `<a href="login.html#games" class="btnlink acctchip" title="Your profile, streak and game history">${window.CCAvatar ? window.CCAvatar.html(s.profile && s.profile.avatar, name) : '<span class="avatar"></span>'}<span class="nm"></span>${st.cur ? `<span class="streakchip" title="${st.cur}-day streak">\u{1F525} ${st.cur}</span>` : ''}</a>`;
+    acct.querySelector('.nm').textContent = name;
     sync.hidden = !s.status; sync.textContent = s.status;
   });
 }, 30);

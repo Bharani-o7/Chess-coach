@@ -4,19 +4,19 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const NAME_RE = /^[a-z0-9_]{3,20}$/;
-const F = { user: null, profile: null, reqIn: [], reqOut: [], games: [], unsub: [], gameUnsub: null, watching: null, msg: '', seenInvites: new Set() };
+const F = { online: {}, presUnsub: {}, presReady: new Set(), user: null, profile: null, reqIn: [], reqOut: [], games: [], unsub: [], gameUnsub: null, watching: null, msg: '', seenInvites: new Set() };
 const fs = () => window.CCAccount.fs(), db = () => window.CCAccount.db();
 
-function stopAll() { F.unsub.forEach(u => u()); F.unsub = []; if (F.gameUnsub) F.gameUnsub(); F.gameUnsub = null; F.watching = null; }
+function stopAll() { F.unsub.forEach(u => u()); F.unsub = []; presenceStop(); if (F.gameUnsub) F.gameUnsub(); F.gameUnsub = null; F.watching = null; }
 
 async function onUser(user) {
   stopAll(); F.user = user; F.profile = null; F.reqIn = []; F.reqOut = []; F.games = [];
   if (!user) { render(); return; }
   const f = fs(), d = db();
-  try { const snap = await f.getDoc(f.doc(d, 'profiles', user.uid)); F.profile = snap.exists() ? snap.data() : null; } catch (e) { F.msg = 'Couldn\u2019t load your profile (' + (e.code || e.message) + ').'; }
+  try { const snap = await f.getDoc(f.doc(d, 'profiles', user.uid)); F.profile = snap.exists() && snap.data().username ? snap.data() : null; } catch (e) { F.msg = 'Couldn\u2019t load your profile (' + (e.code || e.message) + ').'; }
   render();
   if (!F.profile) return;
-  listen();
+  listen(); presenceStart();
 }
 function listen() {
   const f = fs(), d = db(), uid = F.user.uid;
@@ -47,10 +47,10 @@ async function claimName(name, display) {
     const ref = f.doc(d, 'usernames', name);
     if ((await t.get(ref)).exists()) throw new Error('That username is taken. Try another.');
     t.set(ref, { uid });
-    t.set(f.doc(d, 'profiles', uid), { username: name, displayName: display || name, created: f.serverTimestamp() });
+    t.set(f.doc(d, 'profiles', uid), { username: name, displayName: window.CCAccount.state.profile?.displayName || display || name, created: f.serverTimestamp() }, { merge: true });
   });
   F.profile = { username: name, displayName: display || name };
-  listen();
+  listen(); presenceStart();
 }
 async function addFriend(name) {
   const f = fs(), d = db(), uid = F.user.uid;
@@ -100,9 +100,77 @@ window.CCOnline = {
   remove: id => fs().deleteDoc(fs().doc(db(), 'games', id))
 };
 
+// ---------- who's online ----------
+// Each open app writes presence/{uid}.lastSeen about once a minute. A friend counts as online if seen in the last 2.5 minutes.
+// (Alerts work while the site or app is open, also in a background tab. Alerts with the app fully closed would need a paid server.)
+const FRESH = 150000;
+let beat = null, staleTimer = null;
+function presenceWrite(on) {
+  if (!F.user || !F.profile) return;
+  const f = fs(); f.setDoc(f.doc(db(), 'presence', F.user.uid), { name: F.profile.username, display: window.CCAccount.state.profile?.displayName || F.profile.displayName || F.profile.username, avatar: window.CCAccount.state.profile?.avatar || '', lastSeen: f.serverTimestamp(), online: on }, { merge: true }).catch(() => {});
+}
+function presenceStart() {
+  clearInterval(beat); clearInterval(staleTimer);
+  presenceWrite(true);
+  beat = setInterval(() => { if (document.visibilityState === 'visible' || 'Notification' in window && Notification.permission === 'granted') presenceWrite(true); }, 60000);
+  staleTimer = setInterval(recomputeOnline, 30000);
+}
+function presenceStop() {
+  clearInterval(beat); clearInterval(staleTimer); beat = staleTimer = null;
+  for (const k in F.presUnsub) F.presUnsub[k](); F.presUnsub = {}; F.online = {}; F.presData = {}; F.presReady = new Set();
+}
+addEventListener('pagehide', () => presenceWrite(false));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') presenceWrite(true); });
+function isOn(p) { const t = p && p.lastSeen && p.lastSeen.toMillis ? p.lastSeen.toMillis() : 0; return !!p && p.online !== false && Date.now() - t < FRESH; }
+function recomputeOnline() {
+  let changed = false;
+  for (const uid in (F.presData || {})) {
+    const now = isOn(F.presData[uid]), was = !!F.online[uid];
+    if (now !== was) { F.online[uid] = now; changed = true; if (now && F.presReady.has(uid)) cameOnline(uid); }
+  }
+  if (changed) render();
+}
+function presenceWatch(fr) {
+  if (!F.user || !F.profile) return;
+  F.presData = F.presData || {};
+  const want = new Set(fr.map(x => x.uid)), f = fs();
+  for (const uid in F.presUnsub) if (!want.has(uid)) { F.presUnsub[uid](); delete F.presUnsub[uid]; delete F.online[uid]; delete F.presData[uid]; }
+  for (const uid of want) {
+    if (F.presUnsub[uid]) continue;
+    F.presUnsub[uid] = f.onSnapshot(f.doc(db(), 'presence', uid), s => {
+      F.presData[uid] = s.exists() ? s.data() : null;
+      const first = !F.presReady.has(uid);
+      if (first) { F.online[uid] = isOn(F.presData[uid]); F.presReady.add(uid); render(); return; }
+      recomputeOnline();
+    }, () => {});
+  }
+}
+function notifyMode() { return localStorage.getItem('cc-notify-online') || 'on'; }
+function notifyRow() {
+  if (notifyMode() === 'off') return `<p class="small muted notifyrow">Online alerts are off. <button type="button" class="linkbtn" id="notifyon">Turn on</button></p>`;
+  const can = 'Notification' in window, perm = can ? Notification.permission : 'denied';
+  return `<p class="small muted notifyrow">\u{1F514} You get an alert when a friend comes online${perm === 'granted' ? ', even when this tab is in the background' : ''}. ${perm === 'default' ? '<button type="button" class="linkbtn" id="notifyon">Also alert me when the tab is in the background</button> \u00b7 ' : ''}<button type="button" class="linkbtn" id="notifyoff">Turn off</button></p>`;
+}
+async function enableNotify() {
+  localStorage.setItem('cc-notify-online', 'on');
+  if ('Notification' in window && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (e) {} }
+}
+function cameOnline(uid) {
+  if (notifyMode() === 'off') return;
+  const pd = F.presData[uid] || {}, user = pd.name || friends().find(x => x.uid === uid)?.name || 'A friend';
+  const name = pd.display && pd.display.toLowerCase() !== user ? `${pd.display} (@${user})` : '@' + user;
+  const playing = (() => { try { return window.__cc.quietGame(); } catch (e) { return false; } })();
+  const t = $('toast');
+  if (t && t.hidden) { t.innerHTML = `<span>\u{1F7E2} <b>${esc(name)}</b> is online</span><button type="button" class="primary" data-fochal="${esc(uid)}"${playing ? ' hidden' : ''}>Challenge</button><button type="button" data-fodismiss>OK</button>`; t.classList.toggle('quiet', playing); t.hidden = false; setTimeout(() => { if (t.querySelector('[data-fodismiss]')) t.hidden = true; }, playing ? 6000 : 12000); }
+  if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted') {
+    const opts = { body: 'Tap to challenge them.', icon: 'icon-192.png', tag: 'online-' + uid };
+    navigator.serviceWorker?.ready.then(r => r.showNotification(name + ' is online', opts)).catch(() => { try { new Notification(name + ' is online', opts); } catch (e) {} });
+  }
+}
+
 // ---------- toast for new challenges ----------
 function toast(text, gameId) {
-  const t = $('toast'); if (!t) return;
+  const t = $('toast'); if (!t) return; t.classList.remove('quiet');
   t.innerHTML = `<span>${esc(text)}</span><button type="button" class="primary" data-acc="${esc(gameId)}">Play</button><button type="button" data-dec="${esc(gameId)}">Not now</button>`;
   t.hidden = false;
 }
@@ -120,7 +188,7 @@ function render() {
     el.innerHTML = `<section class="card"><h3>Pick a username</h3><p class="muted">Friends find you by this name. Letters, numbers and _ only.</p><form id="nameform" class="frow"><input id="uname" maxlength="20" autocomplete="off" autocapitalize="none" placeholder="e.g. bharani_07" value="${esc(sessionStorage.getItem('cc-name-try') || '')}"><button class="primary" type="submit">Save</button></form><p class="authmsg" id="namemsg">${esc(F.msg)}</p></section>`;
     return;
   }
-  const uid = F.user.uid, fr = friends();
+  const uid = F.user.uid, fr = friends(); presenceWatch(fr);
   const inReq = F.reqIn.filter(r => r.status === 'pending'), outReq = F.reqOut.filter(r => r.status === 'pending');
   const invites = F.games.filter(g => g.status === 'invited' && g.invitedBy !== uid);
   const mine = F.games.filter(g => g.status === 'invited' && g.invitedBy === uid);
@@ -138,7 +206,8 @@ function render() {
     <section class="card"><h3>Add a friend</h3><form id="addform" class="frow"><input id="addname" placeholder="Their username" autocomplete="off" autocapitalize="none"><button class="primary" type="submit">Add</button></form><p class="authmsg" id="addmsg">${esc(F.msg)}</p>
       ${inReq.length ? `<h4>Friend requests</h4>${inReq.map(r => `<div class="fitem"><span><b>${esc(r.fromName)}</b> <span class="muted small">${ago(r.created)}</span></span><span><button type="button" class="primary" data-accept="${r.id}">Accept</button><button type="button" data-decline="${r.id}">Decline</button></span></div>`).join('')}` : ''}
       ${outReq.length ? `<h4>Waiting for them to accept</h4>${outReq.map(r => `<div class="fitem"><span>${esc(r.toName)}</span><button type="button" data-decline="${r.id}">Cancel</button></div>`).join('')}` : ''}</section>
-    <section class="card"><h3>Friends</h3>${fr.length ? fr.map(x => `<div class="fitem"><span><b>${esc(x.name)}</b></span><span class="chal"><select data-col="${x.uid}" aria-label="Your colour"><option value="r">Random</option><option value="w">White</option><option value="b">Black</option></select><button type="button" class="primary" data-chal="${x.uid}">Challenge</button></span></div>`).join('') : '<p class="muted">No friends yet. Add one above or share your link.</p>'}
+    <section class="card"><h3>Friends</h3>${fr.length ? fr.map(x => `<div class="fitem"><span class="fwho"><span class="avwrap">${window.CCAvatar ? window.CCAvatar.html(F.presData?.[x.uid]?.avatar, F.presData?.[x.uid]?.display || x.name, 'sm') : ''}<i class="odot ${F.online[x.uid] ? 'on' : ''}" title="${F.online[x.uid] ? 'Online now' : 'Offline'}"></i></span><b>${esc(F.presData?.[x.uid]?.display && F.presData[x.uid].display.toLowerCase() !== x.name ? F.presData[x.uid].display + ' (@' + x.name + ')' : x.name)}</b> <span class="small ${F.online[x.uid] ? 'yourturn' : 'muted'}">${F.online[x.uid] ? 'online' : ''}</span></span><span class="chal"><select data-col="${x.uid}" aria-label="Your colour"><option value="r">Random</option><option value="w">White</option><option value="b">Black</option></select><button type="button" class="primary" data-chal="${x.uid}">Challenge</button></span></div>`).join('') : '<p class="muted">No friends yet. Add one above or share your link.</p>'}
+      ${notifyRow()}
       ${mine.length ? `<p class="small muted">Waiting for ${mine.map(g => esc(opp(g))).join(', ')} to accept your challenge.</p>` : ''}</section>
     ${done.length ? `<section class="card"><h3>Finished games</h3>${done.map(g => { const w = (g.result === '1-0' && g.white === uid) || (g.result === '0-1' && g.black === uid); return `<div class="fitem"><span><b>${esc(opp(g))}</b> <span class="small muted">${g.result === '1/2-1/2' ? 'Draw' : g.reason === 'declined' ? 'Declined' : w ? 'Won' : 'Lost'} \u00b7 ${(g.moves || []).length} moves</span></span>${(g.moves || []).length ? `<button type="button" data-open="${g.id}">Review</button>` : ''}</div>`; }).join('')}</section>` : ''}`;
 }
@@ -155,6 +224,10 @@ document.addEventListener('submit', async e => {
   }
 });
 document.addEventListener('click', async e => {
+  if (e.target.closest('#notifyon')) { await enableNotify(); render(); return; }
+  if (e.target.closest('#notifyoff')) { localStorage.setItem('cc-notify-online', 'off'); render(); return; }
+  const fo = e.target.closest('[data-fochal]'); if (fo) { $('toast').hidden = true; window.__cc?.setTab?.('friends'); document.querySelector('[data-tab="friends"]')?.click(); return; }
+  if (e.target.closest('[data-fodismiss]')) { $('toast').hidden = true; return; }
   const t = e.target.closest('[data-accept],[data-decline],[data-chal],[data-acc],[data-dec],[data-open],#copylink'); if (!t || !F.user) return;
   const f = fs(), d = db();
   try {

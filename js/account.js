@@ -2,7 +2,7 @@
 // Progress = your reviewed games ("My games"), your current game and your taught board style.
 // Without a Firebase config (js/firebase-config.js) everything still works, saved in this browser only.
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
-const KEYS = ['cc-reviews', 'cc-state', 'cc-cal'];
+const KEYS = ['cc-reviews', 'cc-state', 'cc-cal', 'cc-streak'];
 const listeners = new Set();
 const A = { ready: false, enabled: !!window.CC_FIREBASE, user: null, status: '', error: '' };
 let fb = null, pushTimer = null, lastPushed = '';
@@ -39,7 +39,9 @@ async function pull(user) {
   // reviews: keep games from both places
   let local = []; try { local = JSON.parse(readLocal('cc-reviews') || '[]'); } catch (e) {}
   let remote = []; try { remote = JSON.parse(cloud['cc-reviews'] || '[]'); } catch (e) {}
-  writeLocal('cc-reviews', JSON.stringify(mergeReviews(remote, local)));
+  writeLocal('cc-reviews', JSON.stringify(window.CCHistory ? window.CCHistory.merge(remote, local) : mergeReviews(remote, local)));
+  // daily streak: keep the most recent, and the best ever; today counts as a day
+  if (window.CCStreak) { const m = window.CCStreak.merge(cloud['cc-streak'], readLocal('cc-streak')); if (m) writeLocal('cc-streak', m); window.CCStreak.touch(); }
   // current game and board style: the newer one wins
   const localTs = +(readLocal('cc-saved-at') || 0), cloudTs = cloud.savedAt || 0;
   for (const k of ['cc-state', 'cc-cal']) {
@@ -83,6 +85,41 @@ function nice(e) {
   })[c] || (e && e.message) || 'Something went wrong.';
 }
 
+// ---- profile: name and picture (friends see these too) ----
+async function loadProfile(user) {
+  try { const snap = await fb.fs.getDoc(fb.fs.doc(fb.db, 'profiles', user.uid)); A.profile = snap.exists() ? snap.data() : {}; emit(); } catch (e) { A.profile = {}; }
+}
+async function saveProfile({ name, avatar }) {
+  const u = fb.au.currentUser; if (!u) throw new Error('Log in first.');
+  const patch = {};
+  if (name != null) { name = name.trim().slice(0, 40); if (!name) throw new Error('Type a name.'); await fb.auth.updateProfile(u, { displayName: name }); patch.displayName = name; }
+  if (avatar != null) { if (avatar.length > 40000) throw new Error('That picture is too big.'); patch.avatar = avatar; }
+  await fb.fs.setDoc(fb.fs.doc(fb.db, 'profiles', u.uid), patch, { merge: true });
+  A.profile = { ...(A.profile || {}), ...patch }; A.user = fb.au.currentUser; emit();
+  // keep the online status card in sync for friends
+  fb.fs.setDoc(fb.fs.doc(fb.db, 'presence', u.uid), { display: A.profile.displayName || u.displayName || '', avatar: A.profile.avatar || '' }, { merge: true }).catch(() => {});
+}
+// ---- daily reminder notifications (needs window.CC_VAPID_KEY, see README) ----
+async function enableReminders() {
+  const u = fb.au.currentUser; if (!u) throw new Error('Log in first.');
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) throw new Error('This browser can\u2019t show notifications. On iPhone, install the app to your Home Screen first.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Notifications are blocked. Allow them for this site in your browser settings.');
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  let token = '';
+  if (window.CC_VAPID_KEY) {
+    const base = window.CC_FIREBASE_BASE || SDK;
+    const m = await import(base + '/firebase-messaging.js');
+    if (await m.isSupported()) token = await m.getToken(m.getMessaging(), { vapidKey: window.CC_VAPID_KEY, serviceWorkerRegistration: await navigator.serviceWorker.ready });
+  }
+  await fb.fs.setDoc(fb.fs.doc(fb.db, 'pushTokens', u.uid), { token, tz, on: true, updated: fb.fs.serverTimestamp() });
+  localStorage.setItem('cc-remind', 'on');
+  return !!token;
+}
+async function disableReminders() {
+  const u = fb.au.currentUser; localStorage.setItem('cc-remind', 'off');
+  if (u) await fb.fs.setDoc(fb.fs.doc(fb.db, 'pushTokens', u.uid), { token: '', on: false, updated: fb.fs.serverTimestamp() });
+}
 const api = {
   state: A,
   onChange(fn) { listeners.add(fn); fn(A); return () => listeners.delete(fn); },
@@ -92,7 +129,7 @@ const api = {
   async google() { return (await fb.auth.signInWithPopup(fb.au, new fb.auth.GoogleAuthProvider())).user; },
   async reset(email) { await fb.auth.sendPasswordResetEmail(fb.au, email); },
   async logOut() { await Promise.race([push(true), new Promise(r => setTimeout(r, 3000))]); await fb.auth.signOut(fb.au); },
-  nice,
+  nice, saveProfile, enableReminders, disableReminders,
   // for js/friends.js
   fs: () => fb && fb.fs,
   db: () => fb && fb.db
@@ -104,8 +141,9 @@ window.CCAccount = api;
   try {
     fb = await load();
     fb.auth.onAuthStateChanged(fb.au, async user => {
-      A.user = user; A.ready = true; lastPushed = '';
+      A.user = user; A.ready = true; lastPushed = ''; A.profile = null;
       emit();
+      if (user) loadProfile(user);
       if (user) { try { await pull(user); } catch (e) { setStatus('Couldn\u2019t reach your account (' + (e.code || e.message) + '). Progress is saved here.'); } }
       else setStatus('');
     });
@@ -113,3 +151,4 @@ window.CCAccount = api;
     A.ready = true; A.enabled = false; A.error = 'Couldn\u2019t load sign-in (' + e.message + ').'; emit();
   }
 })();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && A.user && window.CCStreak && window.CCStreak.touch()) { push(true); emit(); } });

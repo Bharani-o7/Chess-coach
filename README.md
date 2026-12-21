@@ -20,6 +20,7 @@ On a phone: open the link, then use **Add to Home screen** from the browser menu
 - **Live screen share:** share the tab or window with your game. It reads the board about once a second and updates the suggestion whenever it's your turn (Chrome or Edge on a computer).
 - **Checkmates:** 14 mate patterns grouped by number of steps (1, 2, 3+). Each has written steps, a "Watch the steps" replay and a practice mode. Also 6 opening traps and endgame drills (K+Q, K+R, two rooks).
 - **Friends:** pick a username, add friends (or share your invite link), challenge them to a live game with a clock (1, 3, 3+2, 5, 10, 15+10, 30 minutes or your own). No undo in friend games; you can offer a draw or resign. After the game you get the same move-by-move review.
+- **Profile:** tap your name at the top. Change your name and picture (pick one or upload a photo), see your daily streak, every game you played with a tap to replay it, a progress chart, and star games to keep them (others are deleted after 6 months).
 - **Clocks:** the same clock choices work against the computer. Run out of time and you lose.
 - **My games:** paste a game (PGN from chess.com or lichess) for your accuracy, mistake counts and key moments. Across games it builds a profile of the mistakes you repeat and what to practise.
 
@@ -64,7 +65,19 @@ service cloud.firestore {
     }
     match /profiles/{uid} {
       allow read: if signedIn();
-      allow write: if signedIn() && request.auth.uid == uid;
+      allow write: if signedIn() && request.auth.uid == uid
+        && (!('avatar' in request.resource.data) || request.resource.data.avatar.size() < 40000);
+    }
+    // daily streak reminders: only you can see or change your own notification token
+    match /pushTokens/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // who's online: anyone logged in can see when someone was last seen; you only update your own
+    match /presence/{uid} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == uid
+        && (!('avatar' in request.resource.data) || request.resource.data.avatar.size() < 40000);
     }
 
     // friend requests: only the two people involved can see them; only the receiver can accept
@@ -107,6 +120,17 @@ service cloud.firestore {
 
 8. Commit and push. Log in and Sign up now appear at the top of the site.
 
+### Daily streak reminders (optional)
+
+People can turn on "Remind me every evening to keep my streak" on their profile. Sending the reminder while the app is closed needs a small job that runs on a schedule. This repo uses a free GitHub Actions job (`.github/workflows/streak-reminders.yml`) that runs every hour and messages people for whom it is 7 PM and who haven't opened the coach that day.
+
+1. Firebase console > **Project settings > Cloud Messaging**. Under **Web Push certificates** click **Generate key pair** and copy the key. Paste it into `js/firebase-config.js` as `window.CC_VAPID_KEY = '...';` (this key is public, it's fine in the repo).
+2. Firebase console > **Project settings > Service accounts > Generate new private key**. This downloads a JSON file. **Never commit it.**
+3. On GitHub open the repo **Settings > Secrets and variables > Actions > New repository secret**. Name it `FIREBASE_SERVICE_ACCOUNT` and paste the whole JSON file as the value. Then delete the downloaded file.
+4. Commit and push. In the **Actions** tab you can run "Streak reminders" by hand to check it works.
+
+Without these steps everything else works; reminders just aren't sent.
+
 The values in `firebase-config.js` are not secret. They only name your project, and the rules above protect each person's data.
 
 ## For developers
@@ -141,6 +165,8 @@ GitHub Pages updates the live site about a minute after each push. Bump `VERSION
 | `js/vision.js` | Finds the board in an image and recognises pieces |
 | `js/app.js` | Board, coach, drills, screenshot, live screen and game review |
 | `js/account.js` | Log in, sign up and syncing progress (Firebase) |
+| `js/history.js` | Game history rules (6-month cleanup, starred games), streaks and profile pictures |
+| `scripts/streak-reminders.mjs` | Hourly job that sends streak reminders (run by GitHub Actions) |
 | `js/update.js` | Shows "new version ready" and what's new after an update |
 | `js/friends.js` | Usernames, friends, challenges and live games |
 | `firestore.rules` | Database rules to paste into Firebase |
