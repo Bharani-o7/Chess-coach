@@ -130,3 +130,7 @@ footer{max-width:1240px;margin:0 auto;padding:0 max(16px,4vw) 30px}
 @media(max-width:600px){.controls,#moves{margin-left:0}.pat{grid-template-columns:84px minmax(0,1fr)}.bigmove{font-size:34px}}
 @media(prefers-reduced-motion:reduce){#evalfill{transition:none}}
 .toprow{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+
+#evalbar.hidden-eval #evalfill,#evalbar.hidden-eval #evaltxt{visibility:hidden}
+.moments .why{display:block;font-size:14px;margin-top:4px;color:var(--ink)}
+.endrow{margin-top:10px}

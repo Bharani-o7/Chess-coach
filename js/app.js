@@ -8,11 +8,11 @@ const PIECE_KEY = p => (p >> 3 ? 'b' : 'w') + ' ' + ' PNBRQK'[p & 7];
 const NAMES = E.NAMES;
 
 const LEVELS = [
-  { name: 'Beginner', kind: 'noisy', depth: 1, noise: 220 },
-  { name: 'Casual', kind: 'noisy', depth: 2, noise: 90 },
-  { name: 'Club', kind: 'search', time: 400 },
-  { name: 'Strong', kind: 'search', time: 1500 }
+  { name: 'Easy', kind: 'noisy', depth: 1, noise: 220 },
+  { name: 'Medium', kind: 'noisy', depth: 2, noise: 60 },
+  { name: 'Hard', kind: 'search', time: 1200 }
 ];
+const DRILL_LEVEL = { name: 'Drill', kind: 'search', time: 1500 };
 
 // ================= checkmate library =================
 const PATTERNS = [
@@ -77,7 +77,7 @@ const TRAPS = [
 ];
 
 // ================= state =================
-const S = { tab: 'play', mode: 'play', start: E.START, moves: [], user: 0, level: 1, hints: true, flip: false, drill: null, demo: null, demoStep: 0 };
+const S = { tab: 'play', mode: 'play', start: E.START, moves: [], user: 0, level: 1, hints: false, ended: false, v: 3, flip: false, drill: null, demo: null, demoStep: 0 };
 let pos = new E.Pos();
 let selected = -1, legalTargets = [], pendingPromo = null, reveal = false;
 let editing = null; // {board: Array(64) of piece codes|0 (index 0 = a8), palette}
@@ -92,13 +92,18 @@ function rebuild() {
   S.moves = ok;
 }
 function save() {
-  const snap = { tab: S.tab, mode: S.mode, start: S.start, moves: S.moves, user: S.user, level: S.level, hints: S.hints, flip: S.flip, drill: S.drill, demo: S.demo, demoStep: S.demoStep };
+  const snap = { v: 3, ended: S.ended, tab: S.tab, mode: S.mode, start: S.start, moves: S.moves, user: S.user, level: S.level, hints: S.hints, flip: S.flip, drill: S.drill, demo: S.demo, demoStep: S.demoStep };
   try { localStorage.setItem('cc-state', JSON.stringify(snap)); } catch (e) {}
   return snap;
 }
 function restore(d) {
   if (!d || !d.start) { try { d = JSON.parse(localStorage.getItem('cc-state') || 'null'); } catch (e) { d = null; } }
-  if (d && d.start) Object.assign(S, d);
+  if (d && d.start) {
+    // older saves: hints were on by default and there were 4 levels
+    if (d.v !== 3) { d.hints = false; d.level = d.level >= 2 ? 2 : d.level; d.v = 3; }
+    Object.assign(S, d);
+  }
+  S.level = Math.max(0, Math.min(LEVELS.length - 1, S.level | 0));
   try { rebuild(); } catch (e) { S.start = E.START; S.moves = []; rebuild(); }
 }
 
@@ -177,6 +182,8 @@ function resetJobs() {
 }
 
 // ================= game flow =================
+// While you play the computer the coach stays quiet; it teaches after the game.
+function quietGame() { return S.mode === 'play' && !S.ended && !pos.status(); }
 function computerSide() {
   if (S.mode === 'play' || S.mode === 'drill') return S.user ^ 1;
   return -1;
@@ -204,11 +211,12 @@ function afterChange() {
   // analyse the position (also gives feedback on the move just played)
   if (!st) ensureAnalysis();
   else if (S.moves.length) cache.set(key(), { score: st === 'checkmate' ? -E.MATE : 0, best: '', pv: [], over: st });
-  if (!st && pos.side === computerSide()) {
+  if (S.mode === 'play' && (st || S.ended) && S.moves.length) startPostReview();
+  if (!st && !S.ended && pos.side === computerSide()) {
     thinking = true; renderCoach();
     const g = gen, k = key();
     const play = () => {
-      const lvl = S.mode === 'drill' ? LEVELS[3] : LEVELS[S.level];
+      const lvl = S.mode === 'drill' ? DRILL_LEVEL : LEVELS[Math.min(S.level, LEVELS.length - 1)];
       if (lvl.kind === 'search' && lvl.time >= 1000 && cache.has(k) && cache.get(k).best) { setTimeout(() => apply(cache.get(k).best), 350); return; }
       enqueue('play', { level: lvl }, r => { if (g !== gen) return; setTimeout(() => { if (g === gen) apply(r.best); }, 250); });
     };
@@ -278,6 +286,7 @@ function renderEval() {
     else if (mi) { pct = mi * sw > 0 ? 100 : 0; txt = 'M' + Math.abs(mi); }
     else { pct = 50 + 50 * Math.tanh(sc / 500); txt = (sc > 0 ? '+' : '') + (sc / 100).toFixed(1); }
   }
+  $('evalbar').classList.toggle('hidden-eval', quietGame() || (S.mode === 'play' && !S.moves.length));
   $('evalfill').style.height = (S.flip ? 100 - pct : pct) + '%';
   $('evalbar').classList.toggle('flip', S.flip);
   $('evaltxt').textContent = txt;
@@ -288,7 +297,7 @@ boardEl.addEventListener('click', e => {
   if (editing) { editSquare(s); return; }
   if (S.mode === 'demo' || pendingPromo) return;
   if (pos.status()) return;
-  if (thinking || pos.side === computerSide()) return;
+  if (thinking || pos.side === computerSide() || (S.mode === 'play' && S.ended)) return;
   const mv = legalTargets.filter(m => E.mTo(m) === s);
   if (selected >= 0 && mv.length) {
     if (mv.length > 1) { askPromo(mv); return; }
@@ -314,6 +323,7 @@ $('promo').addEventListener('click', e => {
 // ================= coach panel =================
 function showSuggestion() {
   if (S.mode === 'demo') return false;
+  if (S.mode === 'play') return false;
   if (pos.side === computerSide()) return false;
   if (S.mode === 'live' && pos.side !== S.user) return false;
   return S.hints || reveal;
@@ -378,6 +388,7 @@ function renderCoach() {
   else if (st === 'checkmate') status = `Checkmate. ${pos.side ? 'White' : 'Black'} wins.`;
   else if (st === 'stalemate') status = 'Stalemate: the side to move has no legal move but isn\u2019t in check. It\u2019s a draw.';
   else if (st) status = 'Draw (' + ({ insufficient: 'not enough material to mate', fifty: '50-move rule', repetition: 'threefold repetition' }[st]) + ').';
+  else if (S.mode === 'play' && S.ended) status = 'Game over. You stopped the game.';
   else if (thinking || pos.side === computerSide()) status = 'The computer is thinking\u2026';
   else if (S.mode === 'free') status = `${sideName} to move.`;
   else if (S.mode === 'live') status = pos.side === S.user ? `Your move (${sideName}).` : 'Waiting for your opponent\u2026';
@@ -386,6 +397,13 @@ function renderCoach() {
 
   if (S.mode === 'demo') { renderDemo(); return; }
   if (editing) { $('coach').innerHTML = ''; return; }
+
+  $('hintsrow').hidden = S.mode !== 'free' && S.mode !== 'live';
+  if (S.mode === 'play') {
+    if (quietGame()) out.push(`<section class="card"><p>No hints while you play. Play your own moves; when the game ends, the coach goes through it with you and shows what to learn.</p>${S.moves.length ? '<div class="row endrow"><button type="button" id="endgame">End game and review</button></div>' : ''}</section>`);
+    $('coach').innerHTML = out.join('');
+    drawArrows(); renderEval(); return;
+  }
 
   // feedback on last human move
   const n = S.moves.length;
@@ -489,6 +507,7 @@ $('coach').addEventListener('click', e => {
   if (id === 'reveal') { reveal = true; renderCoach(); }
   else if (id === 'playbest') { const a = cache.get(key()); const m = a && pos.fromUci(a.best); if (m && !thinking) doMove(m); }
   else if (id === 'retry') startDrill(S.drill);
+  else if (id === 'endgame') { if (S.moves.length) { S.ended = true; resetJobs(); afterChange(); } }
 });
 function renderMoves() {
   const p = new E.Pos(S.start); const parts = [];
@@ -499,7 +518,7 @@ function renderMoves() {
 
 // ================= controls =================
 function newGame(start = E.START) {
-  resetJobs(); editing = null; S.start = start; S.moves = []; S.demo = null; rebuild();
+  resetJobs(); editing = null; S.ended = false; postKey = ''; $('postgame').innerHTML = ''; S.start = start; S.moves = []; S.demo = null; rebuild();
   if (S.mode === 'play') S.flip = S.user === 1;
   showEditor(false); afterChange();
 }
@@ -513,7 +532,7 @@ $('undo').addEventListener('click', () => {
     const p = new E.Pos(S.start); const sides = []; for (const u of S.moves) { sides.push(p.side); p.make(p.fromUci(u)); }
     n = 0; for (let i = S.moves.length - 1; i >= 0; i--) { n++; if (sides[i] === S.user) break; }
   }
-  S.moves.splice(-n); rebuild(); afterChange();
+  S.moves.splice(-n); S.ended = false; postKey = ''; $('postgame').innerHTML = ''; rebuild(); afterChange();
 });
 $('flip').addEventListener('click', () => { S.flip = !S.flip; save(); renderBoard(); });
 $('new').addEventListener('click', () => {
@@ -923,7 +942,8 @@ function classify(start, moves, n) {
   let npm = 0; for (let s = 0; s < 128; s++) { if (s & 0x88) { s += 7; continue; } const t = p.b[s] & 7; if (t > 1 && t < 6) npm += E.VAL[t]; }
   const phase = npm <= 2600 ? 'end' : p.full <= 12 ? 'opening' : 'middle';
   const acc = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * Math.max(0, winPct(cp(before.score)) - winPct(cp(played)))) - 3.1669));
-  return { n, side: p.side, san, bestSan, label, cat, phase, loss, acc, move: p.full };
+  const why = cat && bestM ? (E.explain(p, bestM)[0] || '') : '';
+  return { n, side: p.side, san, bestSan, label, cat, phase, loss, acc, move: p.full, why };
 }
 function summarise(start, moves, color) {
   const items = []; for (let n = 1; n <= moves.length; n++) { const c = classify(start, moves, n); if (c && c.side === color) items.push(c); }
@@ -955,22 +975,64 @@ function bars(obj, labels, tone) {
   const max = Math.max(1, ...Object.values(obj));
   return Object.keys(labels).filter(k => obj[k]).map(k => `<div class="bar"><span>${esc(labels[k])}</span><i style="width:${Math.round(obj[k] / max * 100)}%" class="${tone || ''}"></i><b>${obj[k]}</b></div>`).join('') || '<p class="muted">None. Nice.</p>';
 }
-function renderReview(r) {
+function renderReview(r, el = $('revout'), post = false) {
   const key = r.items.filter(c => c.cat).sort((a, b) => b.loss - a.loss).slice(0, 6);
   const cnt = r.counts;
-  $('revout').innerHTML = `<section class="card"><div class="revhead"><div><span class="lbl">Your accuracy</span><p class="acc">${r.accuracy}%</p></div><div class="muted">${r.color ? 'Black' : 'White'} · ${Math.ceil(r.plies / 2)} moves${r.result ? ' · ' + esc(r.result) : ''}<br>${esc(r.opening)}</div></div>
+  el.innerHTML = `${post ? postIntro(r) : ''}<section class="card"><div class="revhead"><div><span class="lbl">Your accuracy</span><p class="acc">${r.accuracy}%</p></div><div class="muted">${r.color ? 'Black' : 'White'} · ${Math.ceil(r.plies / 2)} moves${r.result ? ' · ' + esc(r.result) : ''}<br>${esc(r.opening)}</div></div>
     <div class="chips">${['Best', 'Good', 'Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].map(k => `<span class="chip c-${k.replace(' ', '')}"><b>${cnt[k]}</b> ${k}</span>`).join('')}</div></section>
-    <section class="card"><h3>Key moments</h3>${key.length ? `<ul class="moments">${key.map(c => `<li><button type="button" data-moment="${c.n}"><span class="lab c-${c.label.replace(' ', '')}">${esc(c.label)}</span> ${c.move}${c.side ? '\u2026' : '.'} ${esc(c.san)}<span class="muted"> · better ${esc(c.bestSan)} · ${esc(CATS[c.cat].name.toLowerCase())}</span></button></li>`).join('')}</ul><p class="small">Tap a moment to see the position before it, with the coach\u2019s move.</p>` : '<p class="muted">No mistakes worth showing. Well played.</p>'}</section>`;
+    <section class="card"><h3>Key moments</h3>${key.length ? `<ul class="moments">${key.map(c => `<li><button type="button" data-moment="${c.n}"><span class="lab c-${c.label.replace(' ', '')}">${esc(c.label)}</span> ${c.move}${c.side ? '\u2026' : '.'} ${esc(c.san)}<span class="muted"> · better ${esc(c.bestSan)} · ${esc(CATS[c.cat].name.toLowerCase())}</span>${post && c.why ? `<span class="why">Why ${esc(c.bestSan)}: ${esc(c.why)}</span>` : ''}</button></li>`).join('')}</ul><p class="small">Tap a moment to go back to that position and see the coach\u2019s move explained.</p>` : '<p class="muted">No mistakes worth showing. Well played.</p>'}</section>${post ? lessons(r) + '<div class="row"><button type="button" id="again" class="primary">Play again</button></div>' : ''}`;
 }
-$('revout').addEventListener('click', e => {
+function postIntro(r) {
+  return `<section class="card sug"><span class="lbl">After the game</span><h3>${esc(r.result || 'Game finished')}</h3><p>Here is how you played and what to take from this game.</p></section>`;
+}
+function lessons(r) {
+  const top = Object.keys(r.cats).sort((a, b) => r.cats[b] - r.cats[a]).slice(0, 3);
+  if (!top.length) return '<section class="card fb great"><h3>Lesson</h3><p>No big mistakes. Next time try a harder level.</p></section>';
+  return `<section class="card"><h3>What to practise</h3><ol class="todo">${top.map(k => `<li><strong>${esc(CATS[k].name)}</strong> (${r.cats[k]}\u00d7). ${esc(CATS[k].tip)}</li>`).join('')}</ol></section>`;
+}
+function onMoment(e) {
+  if (e.target.id === 'again') { newGame(); boardEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   const b = e.target.closest('[data-moment]'); if (!b || !review.result) return;
   const n = +b.dataset.moment, r = review.result;
   resetJobs(); editing = null; showEditor(false);
   S.mode = 'free'; S.drill = null; S.demo = null; S.start = r.start; S.moves = r.moves.slice(0, n - 1); S.user = r.color; S.flip = r.color === 1;
   document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mode === 'free')));
-  $('playopts').hidden = true; rebuild(); setTab('play'); afterChange();
+  $('playopts').hidden = true; S.ended = false; postKey = ''; $('postgame').innerHTML = ''; rebuild(); setTab('play'); afterChange();
+  reveal = true; renderCoach();
   boardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-});
+}
+$('revout').addEventListener('click', onMoment);
+$('postgame').addEventListener('click', onMoment);
+// review the game you just played against the computer, right under the board panel
+let postKey = '';
+function startPostReview() {
+  const k = key() + (S.ended ? '|end' : '');
+  if (postKey === k) return;
+  if (review.running) { review.gen++; review.running = false; }
+  postKey = k;
+  const start = S.start, moves = S.moves.slice(), color = S.user, el = $('postgame');
+  el.innerHTML = '<section class="card"><p class="muted" id="postpct">The coach is going through your game\u2026 0%</p><div class="prog"><i id="postbar"></i></div></section>';
+  const g = ++review.gen; review.running = true;
+  const total = moves.length + 1; let done = 0;
+  const step = n => {
+    if (g !== review.gen || postKey !== k) return;
+    if (n > moves.length) {
+      review.running = false;
+      const r = summarise(start, moves, color);
+      if (!r.result && S.ended) r.result = 'You stopped the game';
+      review.result = r; saveReview(r); renderReview(r, el, true); renderPatterns(); return;
+    }
+    const kk = rKey(start, moves, n);
+    const tick = () => { done++; const pc = Math.round(done / total * 100); const a = $('postpct'), b = $('postbar'); if (a) a.textContent = `The coach is going through your game\u2026 ${pc}%`; if (b) b.style.width = pc + '%'; step(n + 1); };
+    if (cache.has(kk) && cache.get(kk).best !== undefined) { tick(); return; }
+    const p = new E.Pos(start); for (const u of moves.slice(0, n)) p.make(p.fromUci(u));
+    const st = p.status();
+    if (st) { cache.set(kk, { score: st === 'checkmate' ? -E.MATE : 0, best: '', pv: [], over: st }); tick(); return; }
+    jobs.push({ id: ++jobId, job: 'analyze', start, moves: moves.slice(0, n), time: 400, cb: r => { if (g !== review.gen) return; cache.set(kk, r); tick(); } });
+    runNext();
+  };
+  step(0);
+}
 function renderPatterns() {
   const list = loadReviews();
   if (!list.length) { $('patternsout').innerHTML = '<p class="muted">Review a game to start building your profile. After a few games you\u2019ll see which mistakes you repeat.</p>'; return; }

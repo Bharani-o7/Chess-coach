@@ -56,13 +56,14 @@
             <div class="seg" style="margin:4px 0 0"><button type="button" data-color="0" aria-pressed="true">White</button><button type="button" data-color="1" aria-pressed="false">Black</button></div>
           </div>
           <label for="level">Computer strength
-            <select id="level"><option value="0">Beginner</option><option value="1" selected>Casual</option><option value="2">Club</option><option value="3">Strong</option></select>
+            <select id="level"><option value="0">Easy</option><option value="1" selected>Medium</option><option value="2">Hard</option></select>
           </label>
         </div>
       </div>
-      <label class="check"><input type="checkbox" id="hints" checked> Show the coach's suggested move</label>
+      <label class="check" id="hintsrow"><input type="checkbox" id="hints"> Show the coach's move before I play</label>
       <p id="status" aria-live="polite"></p>
       <div id="coach" aria-live="polite"></div>
+      <div id="postgame" aria-live="polite"></div>
     </div>
 
     <div class="panel" id="p-shot" hidden>
