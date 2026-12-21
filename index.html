@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chess coach">
+<meta name="format-detection" content="telephone=no">
 <title>Chess coach</title>
 <meta name="claude:search" content="A chess coach you play on a wooden board. It can watch a shared game window live. It suggests the best move with plain-language reasons, grades each of your moves, warns about threats and shows forced checkmates. Upload a screenshot of a game and it reads the position and tells you the next move. Reviews your games for accuracy and recurring mistakes. Includes a checkmate pattern library, fast traps and endgame drills, like a personal chess tutor or analysis board.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -41,7 +46,7 @@
     <div role="tablist" aria-label="Coach sections">
       <button type="button" role="tab" data-tab="play" aria-selected="true">Coach</button>
       <button type="button" role="tab" data-tab="shot" aria-selected="false">Read my game</button>
-      <button type="button" role="tab" data-tab="mates" aria-selected="false">Checkmates</button>
+      <button type="button" role="tab" data-tab="mates" aria-selected="false">Check&shy;mates</button>
       <button type="button" role="tab" data-tab="games" aria-selected="false">My games</button>
       <button type="button" role="tab" data-tab="learn" aria-selected="false">Learn</button>
     </div>
@@ -68,18 +73,18 @@
     </div>
 
     <div class="panel" id="p-shot" hidden>
-      <section class="card livecard">
+      <section class="card livecard" id="livecard">
         <h3>Live: watch my game window</h3>
         <p class="small">Share the browser tab or window where your game is. Every second the coach reads the board, follows the moves and shows the best move whenever it is your turn. Put this window beside your game.</p>
         <div class="seg"><button type="button" id="livestart" class="primary">Share my game screen</button><button type="button" id="livestop" hidden>Stop watching</button></div>
         <div class="seg"><button type="button" id="liveturn">Switch whose turn it is</button><button type="button" id="liverelocate">Find the board again</button></div>
         <p id="livemsg" class="small" aria-live="polite"></p>
-        <p class="small">Live sharing works when this file is opened in Chrome or Edge on a computer. Inside the Claude app, use a screenshot instead.</p>
+        <p class="small">Live sharing works in Chrome or Edge on a computer. On a phone or tablet, take a screenshot of your game and upload it below.</p>
       </section>
       <div id="drop">
         <p><strong>Upload a screenshot of your game</strong></p>
         <label class="filebtn">Choose screenshot<input type="file" id="shotfile" accept="image/*"></label>
-        <p class="small">On a computer you can also paste (Ctrl/Cmd+V) or drop an image here. The coach finds the board, reads every piece, and then tells you the best next move and any checkmate.</p>
+        <p class="small">On a phone, take a screenshot in your chess app, then choose it here. On a computer you can also paste (Ctrl/Cmd+V) or drop an image here. The coach finds the board, reads every piece, and then tells you the best next move and any checkmate.</p>
       </div>
       <p id="shotmsg" aria-live="polite"></p>
       <canvas id="shotprev" hidden aria-label="Screenshot preview. Drag a square over the board if it was found in the wrong place."></canvas>
@@ -184,6 +189,16 @@
     </div>
   </div>
 </main>
+<dialog id="iosinstall" aria-labelledby="iostitle">
+  <h3 id="iostitle">Install on iPhone or iPad</h3>
+  <ol>
+    <li>Open this page in <strong>Safari</strong>.</li>
+    <li>Tap the <strong>Share</strong> button <svg viewBox="0 0 24 24" width="18" height="18" aria-label="Share icon" style="vertical-align:-3px"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12M8 7l4-4 4 4M6 11H5v10h14V11h-1"/></svg> (bottom of the screen on iPhone, top on iPad).</li>
+    <li>Scroll down and tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li>
+  </ol>
+  <p class="small">It opens full screen from your Home Screen, like any app, and works without internet.</p>
+  <button type="button" id="iosclose" class="primary">Got it</button>
+</dialog>
 <footer><p class="small">Piece artwork: Colin M.L. Burnett (GPLv2+). Engine and coach run entirely in this page.</p></footer>
 <script src="js/engine.js"></script>
 <script src="js/vision.js"></script>
@@ -225,6 +240,15 @@ if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) navigato
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; btn.hidden = false; });
   btn.addEventListener('click', async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; btn.hidden = true; });
   addEventListener('appinstalled', () => { btn.hidden = true; });
+  // iPhone and iPad have no install prompt: show the button and explain "Add to Home Screen"
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (ios && !standalone) {
+    btn.hidden = false;
+    btn.addEventListener('click', () => { if (!deferred) document.getElementById('iosinstall').showModal(); });
+    document.getElementById('iosclose').addEventListener('click', () => document.getElementById('iosinstall').close());
+  }
+  if (standalone) document.documentElement.classList.add('standalone');
 }
 </script>
 </body>

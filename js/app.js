@@ -828,6 +828,8 @@ prev.addEventListener('pointerup', () => { if (!dragStart) return; dragStart = n
 
 // ================= live screen watching =================
 const live = { stream: null, video: null, timer: 0, box: null, last: '', stable: 0, bad: 0, busy: false, applied: '', flipped: null };
+// Phones and tablets can't share their screen with a web page: hide the live card there
+if (!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) || matchMedia('(pointer: coarse) and (hover: none)').matches) { const lc = $('livecard'); if (lc) lc.hidden = true; }
 function liveMsg(t, bad) { const el = $('livemsg'); el.textContent = t; el.classList.toggle('bad', !!bad); }
 function boardKey(board) { return board.join(','); }
 function posBoard(p) { const out = []; for (let r = 7; r >= 0; r--) for (let f = 0; f < 8; f++) out.push(p.b[r * 16 + f]); return out; }
