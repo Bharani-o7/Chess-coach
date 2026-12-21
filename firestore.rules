@@ -31,6 +31,14 @@ service cloud.firestore {
         && (!('avatar' in request.resource.data) || request.resource.data.avatar.size() < 40000);
     }
 
+    // daily challenge results: everyone logged in can read them; you post your own result once
+    match /daily/{date}/results/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'display', 'solved', 'tries', 'ms', 'streak', 'at'])
+        && request.resource.data.solved is bool && request.resource.data.tries is int && request.resource.data.ms is int;
+    }
+
     // friend requests: only the two people involved can see them; only the receiver can accept
     match /friendRequests/{id} {
       allow read: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
@@ -44,8 +52,15 @@ service cloud.firestore {
     }
 
     // games: only the two players can see or change a game; a move can only be added by the player whose turn it is
+    // friends of either player can watch a game
+    function friendOf(other) {
+      let a = /databases/$(database)/documents/friendRequests/$(request.auth.uid + '_' + other);
+      let b = /databases/$(database)/documents/friendRequests/$(other + '_' + request.auth.uid);
+      return (exists(a) && get(a).data.status == 'accepted') || (exists(b) && get(b).data.status == 'accepted');
+    }
     match /games/{id} {
-      allow read: if signedIn() && request.auth.uid in resource.data.players;
+      allow read: if signedIn() && (request.auth.uid in resource.data.players
+        || friendOf(resource.data.white) || friendOf(resource.data.black));
       allow create: if signedIn() && request.resource.data.invitedBy == request.auth.uid
         && request.auth.uid in request.resource.data.players
         && request.resource.data.players.size() == 2

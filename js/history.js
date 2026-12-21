@@ -81,4 +81,88 @@
     });
   }
   window.CCAvatar = { html: avatarHtml, presets: PRESETS, fromPhoto: photoToAvatar };
+
+  // ---- rating, level and badges (all worked out from what's saved, so they follow your account) ----
+  const J = k => { try { return JSON.parse(localStorage.getItem(k) || 'null') || {}; } catch (e) { return {}; } };
+  const LEVELS = [[0, 'Pawn', '\u265F'], [800, 'Knight', '\u265E'], [1100, 'Bishop', '\u265D'], [1400, 'Rook', '\u265C'], [1700, 'Queen', '\u265B'], [2000, 'King', '\u265A']];
+  const won = g => /won|you win/i.test(g.result || ''), lost = g => /lost|you lose/i.test(g.result || '');
+  function rating(games) {
+    // Coach rating: from your accuracy and results in your last 20 games (computer and friends)
+    const list = games.filter(g => g.kind !== 'pasted' && typeof g.accuracy === 'number').slice(0, 20);
+    if (list.length < 3) return null; // need a few games first
+    let wsum = 0, acc = 0; list.forEach((g, i) => { const w = 1 - i / 40; wsum += w; acc += g.accuracy * w; }); acc /= wsum;
+    const decided = list.filter(g => won(g) || lost(g)), wr = decided.length ? decided.filter(won).length / decided.length : 0.5;
+    const hard = list.filter(g => /Hard/.test(g.opp || '') && won(g)).length;
+    return Math.max(100, Math.round(200 + acc * 15 + (wr - 0.5) * 300 + hard * 15));
+  }
+  function level(r) { let L = LEVELS[0], next = null; for (let i = 0; i < LEVELS.length; i++) if (r >= LEVELS[i][0]) { L = LEVELS[i]; next = LEVELS[i + 1] || null; } return { name: L[1], icon: L[2], from: L[0], next: next && { name: next[1], at: next[0] } }; }
+  const BADGES = [
+    ['first', '\u{1F3C1}', 'First game', 'Finish and review a game', c => c.games >= 1],
+    ['g10', '\u{1F4DA}', 'Regular', 'Review 10 games', c => c.games >= 10],
+    ['g50', '\u{1F3C6}', 'Dedicated', 'Review 50 games', c => c.games >= 50],
+    ['win', '\u{1F916}', 'Beat the computer', 'Win a game against the computer', c => c.winsComp >= 1],
+    ['hard', '\u{1F9E0}', 'Giant slayer', 'Beat the computer on Hard', c => c.winsHard >= 1],
+    ['friendwin', '\u{1F91D}', 'Bragging rights', 'Win a game against a friend', c => c.winsFriend >= 1],
+    ['mate', '\u265A', 'Checkmate!', 'Win a game by checkmate', c => c.mates >= 1],
+    ['smother', '\u265E', 'First smothered mate', 'Checkmate with a knight while the king is boxed in by its own pieces', c => c.smothered >= 1],
+    ['acc90', '\u{1F3AF}', 'Sharpshooter', 'Score 90% accuracy or more in a game of 20+ moves', c => c.acc90 >= 1],
+    ['clean', '\u2728', 'Clean game', 'No blunders in a game of 20+ moves', c => c.clean >= 1],
+    ['s3', '\u{1F525}', '3-day streak', 'Open the app 3 days in a row', c => c.streak >= 3],
+    ['s10', '\u{1F525}', '10-day streak', 'Open the app 10 days in a row', c => c.streak >= 10],
+    ['s30', '\u{1F31F}', '30-day streak', 'Open the app 30 days in a row', c => c.streak >= 30],
+    ['pz10', '\u{1F9E9}', 'Fixer', 'Solve 10 puzzles from your own mistakes', c => c.pz >= 10],
+    ['pz50', '\u{1F9E9}', 'Mistake hunter', 'Solve 50 puzzles from your own mistakes', c => c.pz >= 50],
+    ['daily1', '\u{1F4C5}', 'Daily solver', 'Solve a daily challenge', c => c.daily >= 1],
+    ['daily7', '\u{1F4C5}', 'Week of puzzles', 'Solve the daily challenge 7 days in a row', c => c.dailyStreak >= 7],
+    ['drills', '\u{1F393}', 'Pattern master', 'Finish 10 checkmate drills', c => c.drills >= 10],
+    ['knight', '\u265E', 'Knight level', 'Reach a Coach rating of 800', c => c.rating >= 800],
+    ['rook', '\u265C', 'Rook level', 'Reach a Coach rating of 1400', c => c.rating >= 1400],
+    ['queen', '\u265B', 'Queen level', 'Reach a Coach rating of 1700', c => c.rating >= 1700]
+  ];
+  function smothered(g) {
+    try {
+      if (!g.moves || !g.moves.length || !window.ChessEngine) return false;
+      const E = window.__ccE || (window.__ccE = window.ChessEngine()); const p = new E.Pos(g.start);
+      for (const u of g.moves) p.make(p.fromUci(u));
+      if (p.status() !== 'checkmate' || p.side === g.color) return false; // you must be the one who mated
+      const last = g.moves[g.moves.length - 1], to = E.sqFrom(last.slice(2, 4));
+      return (p.b[to] & 7) === 2;
+    } catch (e) { return false; }
+  }
+  function progress() {
+    const games = load().filter(g => g.kind !== 'pasted');
+    const st = window.CCStreak ? window.CCStreak.get() : { cur: 0, best: 0 };
+    const pz = J('cc-pz'), dl = J('cc-daily'), dr = J('cc-drills');
+    const r = rating(games);
+    const c = {
+      games: games.length, rating: r || 0,
+      winsComp: games.filter(g => g.kind !== 'friend' && won(g)).length,
+      winsHard: games.filter(g => /Hard/.test(g.opp || '') && won(g)).length,
+      winsFriend: games.filter(g => g.kind === 'friend' && won(g)).length,
+      mates: games.filter(g => /checkmate/i.test(g.result || '') && won(g)).length,
+      smothered: games.filter(g => /checkmate/i.test(g.result || '') && won(g) && smothered(g)).length,
+      acc90: games.filter(g => g.accuracy >= 90 && g.plies >= 40).length,
+      clean: games.filter(g => g.plies >= 40 && !(g.counts && g.counts.Blunder)).length,
+      streak: Math.max(st.cur || 0, st.best || 0), pz: Object.keys(pz.solved || {}).length,
+      daily: Object.values(dl.results || {}).filter(x => x.solved).length, dailyStreak: Math.max(dl.best || 0, dl.streak || 0),
+      drills: Object.keys(dr).length
+    };
+    const kept = J('cc-badges'); let added = [];
+    const badges = BADGES.map(([id, icon, name, desc, test]) => {
+      let at = kept[id]; if (!at && test(c)) { at = Date.now(); kept[id] = at; added.push(id); }
+      return { id, icon, name, desc, earned: !!at, at };
+    });
+    if (added.length) { try { localStorage.setItem('cc-badges', JSON.stringify(kept)); } catch (e) {} window.CCAccount?.changed?.(); }
+    return { rating: r, level: r ? level(r) : null, badges, added, counts: c };
+  }
+  window.CCProgress = { progress, level };
+  // a little toast when you earn a badge (on the coach page)
+  window.CCBadgeCheck = () => {
+    const p = progress(); if (!p.added.length) return;
+    const t = document.getElementById('toast'); if (!t) return;
+    const b = p.badges.filter(x => p.added.includes(x.id));
+    t.classList.remove('quiet');
+    t.innerHTML = `<span>${b.map(x => `${x.icon} <b>${escA(x.name)}</b>`).join(', ')} \u2013 new badge${b.length > 1 ? 's' : ''}!</span><a class="btnlink" href="login.html#badges">See badges</a><button type="button" data-fodismiss>OK</button>`;
+    t.hidden = false; setTimeout(() => { if (t.querySelector('[data-fodismiss]')) t.hidden = true; }, 9000);
+  };
 })();

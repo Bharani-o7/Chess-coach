@@ -18,9 +18,15 @@ On a phone: open the link, then use **Add to Home screen** from the browser menu
 - **Think it through:** see the coach reason like a strong player: what your opponent wants, every check and capture with a verdict, the top 3 candidate moves with their lines, and the final decision.
 - **Screenshot:** upload, drop or paste (Ctrl+V) a screenshot. It finds the board, reads the pieces and gives you the next move. Tap any square to fix a misread piece. Paste one screenshot of a starting position once, and it learns your site's piece style.
 - **Live screen share:** share the tab or window with your game. It reads the board about once a second and updates the suggestion whenever it's your turn (Chrome or Edge on a computer).
+- **Puzzles:** a daily challenge (the same position for everyone, with a friends leaderboard) and puzzles made from your own mistakes. Daily positions come from the classic Win at Chess set (`js/puzzles.js`).
+- **Coach voice:** the Voice button under the board reads the coach's explanations aloud (uses your device's built-in voices).
+- **Opening trainer:** finds the openings you play most and drills the lines where you went wrong.
+- **Badges and rating:** 21 badges and a Coach rating with levels from Pawn to King, on your profile.
 - **Checkmates:** 14 mate patterns grouped by number of steps (1, 2, 3+). Each has written steps, a "Watch the steps" replay and a practice mode. Also 6 opening traps and endgame drills (K+Q, K+R, two rooks).
 - **Friends:** pick a username, add friends (or share your invite link), challenge them to a live game with a clock (1, 3, 3+2, 5, 10, 15+10, 30 minutes or your own). No undo in friend games; you can offer a draw or resign. After the game you get the same move-by-move review.
 - **Profile:** tap your name at the top. Change your name and picture (pick one or upload a photo), see your daily streak, every game you played with a tap to replay it, a progress chart, and star games to keep them (others are deleted after 6 months).
+- **Watch friends live:** when a friend is playing, tap Watch to follow the game with the coach commenting on every move.
+- **Play like your friend:** a practice bot learns a friend's style from your games together (their opening moves, how much they attack, early queen, castling).
 - **Clocks:** the same clock choices work against the computer. Run out of time and you lose.
 - **My games:** paste a game (PGN from chess.com or lichess) for your accuracy, mistake counts and key moments. Across games it builds a profile of the mistakes you repeat and what to practise.
 
@@ -80,6 +86,14 @@ service cloud.firestore {
         && (!('avatar' in request.resource.data) || request.resource.data.avatar.size() < 40000);
     }
 
+    // daily challenge results: everyone logged in can read them; you post your own result once
+    match /daily/{date}/results/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'display', 'solved', 'tries', 'ms', 'streak', 'at'])
+        && request.resource.data.solved is bool && request.resource.data.tries is int && request.resource.data.ms is int;
+    }
+
     // friend requests: only the two people involved can see them; only the receiver can accept
     match /friendRequests/{id} {
       allow read: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
@@ -93,8 +107,15 @@ service cloud.firestore {
     }
 
     // games: only the two players can see or change a game; a move can only be added by the player whose turn it is
+    // friends of either player can watch a game
+    function friendOf(other) {
+      let a = /databases/$(database)/documents/friendRequests/$(request.auth.uid + '_' + other);
+      let b = /databases/$(database)/documents/friendRequests/$(other + '_' + request.auth.uid);
+      return (exists(a) && get(a).data.status == 'accepted') || (exists(b) && get(b).data.status == 'accepted');
+    }
     match /games/{id} {
-      allow read: if signedIn() && request.auth.uid in resource.data.players;
+      allow read: if signedIn() && (request.auth.uid in resource.data.players
+        || friendOf(resource.data.white) || friendOf(resource.data.black));
       allow create: if signedIn() && request.resource.data.invitedBy == request.auth.uid
         && request.auth.uid in request.resource.data.players
         && request.resource.data.players.size() == 2
@@ -167,6 +188,7 @@ GitHub Pages updates the live site about a minute after each push. Bump `VERSION
 | `js/account.js` | Log in, sign up and syncing progress (Firebase) |
 | `js/history.js` | Game history rules (6-month cleanup, starred games), streaks and profile pictures |
 | `scripts/streak-reminders.mjs` | Hourly job that sends streak reminders (run by GitHub Actions) |
+| `js/puzzles.js` | Daily challenge positions |
 | `js/update.js` | Shows "new version ready" and what's new after an update |
 | `js/friends.js` | Usernames, friends, challenges and live games |
 | `firestore.rules` | Database rules to paste into Firebase |

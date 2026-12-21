@@ -2,7 +2,7 @@
 // Progress = your reviewed games ("My games"), your current game and your taught board style.
 // Without a Firebase config (js/firebase-config.js) everything still works, saved in this browser only.
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
-const KEYS = ['cc-reviews', 'cc-state', 'cc-cal', 'cc-streak'];
+const KEYS = ['cc-reviews', 'cc-state', 'cc-cal', 'cc-streak', 'cc-pz', 'cc-daily', 'cc-badges', 'cc-drills'];
 const listeners = new Set();
 const A = { ready: false, enabled: !!window.CC_FIREBASE, user: null, status: '', error: '' };
 let fb = null, pushTimer = null, lastPushed = '';
@@ -44,6 +44,15 @@ async function pull(user) {
   if (window.CCStreak) { const m = window.CCStreak.merge(cloud['cc-streak'], readLocal('cc-streak')); if (m) writeLocal('cc-streak', m); window.CCStreak.touch(); }
   // current game and board style: the newer one wins
   const localTs = +(readLocal('cc-saved-at') || 0), cloudTs = cloud.savedAt || 0;
+  // puzzles, daily results, badges and finished drills: combine both places
+  for (const k of ['cc-pz', 'cc-daily', 'cc-badges', 'cc-drills']) {
+    let a = {}, b = {}; try { a = JSON.parse(cloud[k] || '{}') || {}; } catch (e) {} try { b = JSON.parse(readLocal(k) || '{}') || {}; } catch (e) {}
+    const m = { ...a, ...b };
+    for (const sub of ['solved', 'failed', 'results']) if (a[sub] || b[sub]) m[sub] = { ...(a[sub] || {}), ...(b[sub] || {}) };
+    if (k === 'cc-daily') { const n = (a.last || '') > (b.last || '') ? a : b; m.last = n.last; m.streak = n.streak; m.best = Math.max(a.best || 0, b.best || 0); }
+    if (k === 'cc-pz') m.count = Math.max(a.count || 0, b.count || 0);
+    if (Object.keys(m).length) writeLocal(k, JSON.stringify(m));
+  }
   for (const k of ['cc-state', 'cc-cal']) {
     if (cloud[k] && (cloudTs > localTs || !readLocal(k))) writeLocal(k, cloud[k]);
   }

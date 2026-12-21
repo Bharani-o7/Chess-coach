@@ -341,3 +341,17 @@ dialog#iosinstall button{width:100%;margin-top:6px}
 .upload{cursor:pointer}.upload .btnlink{display:inline-block}
 .streakcard{margin:12px 0}.streakrow{display:flex;gap:12px;align-items:center;padding:12px;border-radius:12px;background:#ff8a3d14;border:1px solid #ff8a3d40}.streakrow .flame{font-size:30px}.streakrow b{font-size:18px}.streakrow p{margin:2px 0 0}
 .remrow{margin:8px 0 0}
+.pat.daily{border-color:#e9c48a55}
+.dailyboard h4{margin:12px 0 6px}
+.lboard{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.lboard li{display:flex;gap:10px;align-items:baseline;padding:6px 8px;border-radius:8px;background:#0002}.lboard li.me{background:#e9c48a1a}
+.lboard .rk{width:18px;text-align:center;color:var(--mute);font-weight:700}
+.levelcard{margin:0 0 12px}.lvlrow{display:flex;gap:12px;align-items:center;padding:12px;border-radius:12px;background:#e9c48a12;border:1px solid #e9c48a40}.lvlrow>div{flex:1}
+.lvlicon{font-size:34px;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#c98b4a,#7a4a24);color:#fff;font-family:"Segoe UI Symbol","DejaVu Sans",sans-serif}
+.lvlbar{height:6px;border-radius:3px;background:#ffffff14;margin:6px 0 2px;overflow:hidden}.lvlbar i{display:block;height:100%;background:#e9c48a;border-radius:3px}
+.badgegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}.badgegrid>p{grid-column:1/-1;margin:0}
+.badge{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;padding:12px 8px;border-radius:12px;border:1px solid var(--line);background:#0002;opacity:.45;filter:grayscale(1)}
+.badge.on{opacity:1;filter:none;border-color:#e9c48a66;background:#e9c48a12}.badge .bi{font-size:28px}.badge b{font-size:13px}.badge small{font-size:11px;color:var(--mute)}
+#voice[aria-pressed=true]{border-color:#e9c48a;color:#e9c48a;background:#e9c48a22}
+.oprep{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}.opitem{display:flex;flex-direction:column;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#0002}
+.opline{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px}.opline p{margin:4px 0 0}.opline .bad{color:#ff8a80}

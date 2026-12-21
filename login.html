@@ -50,9 +50,14 @@
         <div class="row"><button type="submit" class="primary">Save</button><button type="button" id="pcancel">Cancel</button></div>
       </form>
       <div class="streakcard" id="streakcard"></div>
+      <div class="levelcard" id="levelcard"></div>
       <p class="muted small" id="syncline"></p>
       <div class="row"><a href="./" class="btnlink primary">Go to the coach</a><button type="button" id="alogout">Log out</button></div>
     </div>
+  </section>
+  <section class="card histcard" id="badges" hidden>
+    <h2>Badges</h2>
+    <div id="badgegrid" class="badgegrid"></div>
   </section>
   <section class="card histcard" id="history" hidden>
     <h2>Your games</h2>
@@ -141,6 +146,18 @@ $('streakcard').addEventListener('click', async e => {
   if (e.target.id === 'remoff') { await A().disableReminders().catch(() => {}); renderProfile(A().state); }
 });
 
+// ---- level and badges ----
+function renderBadges() {
+  const p = window.CCProgress.progress();
+  const L = p.level;
+  $('levelcard').innerHTML = L ? `<div class="lvlrow"><span class="lvlicon">${L.icon}\uFE0E</span><div><b>${escH(L.name)} \u00b7 ${p.rating}</b><span class="small muted"> Coach rating</span>
+    ${L.next ? `<div class="lvlbar"><i style="width:${Math.max(4, Math.min(100, Math.round((p.rating - L.from) / (L.next.at - L.from) * 100)))}%"></i></div><p class="small muted">${L.next.at - p.rating} to ${escH(L.next.name)}. Your rating goes up as your accuracy and results improve.</p>` : '<p class="small muted">Top level. Keep it up!</p>'}</div></div>`
+    : '<p class="small muted lvlrow">Finish 3 games to get your Coach rating and level.</p>';
+  const got = p.badges.filter(b => b.earned).length;
+  $('badgegrid').innerHTML = `<p class="small muted">${got} of ${p.badges.length} earned</p>` + p.badges.map(b => `<div class="badge ${b.earned ? 'on' : ''}" title="${escH(b.desc)}"><span class="bi">${b.icon}</span><b>${escH(b.name)}</b><small>${b.earned ? 'Earned ' + new Date(b.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : escH(b.desc)}</small></div>`).join('');
+}
+addEventListener('cc-synced', () => { if (!$('badges').hidden) renderBadges(); });
+
 // ---- progress charts: are you playing better? ----
 function svgChart(vals, opt) {
   // vals: [{v, label}] oldest first. opt: {max, kind:'line'|'bar', avg:[...], unit, fmt}
@@ -227,7 +244,8 @@ const wait = setInterval(() => {
     document.querySelector('.author').hidden = off || !!s.user;
     document.querySelector('.authtabs').hidden = off || !!s.user;
     $('signedin').hidden = !s.user;
-    $('history').hidden = !s.user; if (s.user) { renderHistory(); if (location.hash === '#games' && !scrolled) { scrolled = true; $('history').scrollIntoView({ block: 'start' }); } }
+    $('badges').hidden = !s.user; if (s.user) renderBadges();
+    $('history').hidden = !s.user; if (s.user) { renderHistory(); if ((location.hash === '#games' || location.hash === '#badges') && !scrolled) { scrolled = true; $(location.hash.slice(1) === 'games' ? 'history' : 'badges').scrollIntoView({ block: 'start' }); } }
     if (s.user) { $('who').textContent = s.user.email || 'Google account'; $('syncline').textContent = s.status; renderProfile(s); }
   });
 }, 30);

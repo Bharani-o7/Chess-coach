@@ -92,7 +92,7 @@ function rebuild() {
   S.moves = ok;
 }
 function save() {
-  const snap = { v: 3, ended: S.ended, tab: S.tab, mode: S.mode, start: S.start, moves: S.moves, user: S.user, level: S.level, hints: S.hints, flip: S.flip, drill: S.drill, demo: S.demo, demoStep: S.demoStep };
+  const snap = { v: 3, ended: S.ended, tab: S.tab, mode: S.mode, start: S.start, moves: S.moves, user: S.user, level: S.level, hints: S.hints, flip: S.flip, drill: S.drill, demo: S.demo, demoStep: S.demoStep, botStyle: S.botStyle || null };
   try { localStorage.setItem('cc-state', JSON.stringify(snap)); } catch (e) {}
   window.CCAccount?.changed();
   return snap;
@@ -105,7 +105,7 @@ function restore(d) {
     Object.assign(S, d);
   }
   S.level = Math.max(0, Math.min(LEVELS.length - 1, S.level | 0));
-  if (S.mode === 'review' || S.mode === 'online') S.mode = 'free';
+  if (S.mode === 'review' || S.mode === 'online' || S.mode === 'puzzle' || S.mode === 'watch') S.mode = 'free';
   try { rebuild(); } catch (e) { S.start = E.START; S.moves = []; rebuild(); }
 }
 
@@ -145,6 +145,26 @@ onmessage = ev => {
     out = { id, cands, forcing: forcing.map(f => ({ u: f.u, score: f.score, reply: f.reply })) };
   } else if (job === 'play') {
     if (level.kind === 'search') { const r = E.search(p, { time: level.time }); out.best = toU(p, r.best); }
+    else if (level.kind === 'style') {
+      const k = p.fen().split(' ').slice(0, 4).join(' '), bk = level.book && level.book[k];
+      const legalU = new Set(p.legal().map(m => p.uci(m)));
+      const fromBook = bk && bk.filter(u => legalU.has(u));
+      if (fromBook && fromBook.length && Math.random() < 0.85) out.best = fromBook[Math.floor(Math.random() * fromBook.length)];
+      else {
+        const rs = E.rootScores(p, level.depth), ply = p.full * 2;
+        let best = null, bv = -1e9;
+        for (const r of rs) {
+          let v = r.v + Math.random() * level.noise;
+          const cap = E.mFlag(r.m) & 1, pc = p.b[E.mFrom(r.m)] & 7;
+          p.make(r.m); const chk = p.inCheck(); p.unmake();
+          if (cap) v += level.aggr * 40; if (chk) v += level.aggr * 30;
+          if (pc === 5 && ply < 18) v += (level.queen - 0.3) * 60;
+          if (pc === 6 && Math.abs(E.mTo(r.m) - E.mFrom(r.m)) === 2) v += (level.castle - 0.5) * 80;
+          if (v > bv) { bv = v; best = r.m; }
+        }
+        out.best = toU(p, best);
+      }
+    }
     else {
       const rs = E.rootScores(p, level.depth);
       let best = null, bv = -1e9;
@@ -211,7 +231,7 @@ const waiters = [];
 function afterChange() {
   selected = -1; legalTargets = []; reveal = false;
   save(); renderBoard(); renderCoach(); renderMoves();
-  if (S.mode === 'demo' || S.mode === 'review' || editing) return;
+  if (S.mode === 'demo' || S.mode === 'review' || S.mode === 'puzzle' || editing) return;
   const st = pos.status();
   // analyse the position (also gives feedback on the move just played)
   if (!st) ensureAnalysis();
@@ -221,7 +241,7 @@ function afterChange() {
     thinking = true; renderCoach();
     const g = gen, k = key();
     const play = () => {
-      const lvl = S.mode === 'drill' ? DRILL_LEVEL : LEVELS[Math.min(S.level, LEVELS.length - 1)];
+      const lvl = S.mode === 'drill' ? DRILL_LEVEL : S.botStyle ? S.botStyle : LEVELS[Math.min(S.level, LEVELS.length - 1)];
       if (lvl.kind === 'search' && lvl.time >= 1000 && cache.has(k) && cache.get(k).best) { setTimeout(() => apply(cache.get(k).best), 350); return; }
       enqueue('play', { level: lvl }, r => { if (g !== gen) return; setTimeout(() => { if (g === gen) apply(r.best); }, 250); });
     };
@@ -231,6 +251,8 @@ function afterChange() {
   const k0 = key();
 }
 function doMove(m) {
+  if (S.mode === 'puzzle' && (PZ.solved || PZ.failed || PZ.locked)) return;
+  if (S.mode === 'watch') return;
   clockMove(pos.side, S.moves.length);
   S.moves.push(pos.uci(m)); pos.make(m);
   if (S.mode === 'online' && ON.game) {
@@ -241,6 +263,7 @@ function doMove(m) {
     Object.assign(ON.game, patch);
     window.CCOnline?.update(ON.id, patch).catch(e => { onlineMsg('Couldn\u2019t send your move: ' + (e.code || e.message)); });
   }
+  if (S.mode === 'puzzle') puzzleMoved();
   afterChange();
 }
 function onlineMsg(t) { ON.msg = t; renderCoach(); }
@@ -410,7 +433,7 @@ function drawArrows() {
   arrowsEl.innerHTML = svg;
 }
 function renderEval() {
-  const a = cache.get(key());
+  const a = S.mode === 'puzzle' ? null : cache.get(key());
   let txt = '', pct = 50;
   if (a && !editing) {
     const sw = pos.side ? -1 : 1; let sc = a.score * sw;
@@ -429,7 +452,7 @@ boardEl.addEventListener('click', e => {
   const el = e.target.closest('.sq'); if (!el) return;
   const s = +el.dataset.sq;
   if (editing) { editSquare(s); return; }
-  if (S.mode === 'demo' || S.mode === 'review' || pendingPromo) return;
+  if (S.mode === 'demo' || S.mode === 'review' || S.mode === 'watch' || pendingPromo) return;
   if (pos.status()) return;
   if (thinking || pos.side === computerSide() || (S.mode === 'play' && S.ended)) return;
   if (S.mode === 'online' && (!ON.game || ON.game.status !== 'active' || pos.side !== S.user)) return;
@@ -513,8 +536,9 @@ function feedbackFor(n) {
   }
   return { san, label, tone, text, why, reply, side: p.side };
 }
-function renderCoach() {
-  $('undo').disabled = $('new').disabled = S.mode === 'online';
+function renderCoach() { renderCoachInner(); try { voiceAfter(); } catch (e) {} }
+function renderCoachInner() {
+  $('undo').disabled = $('new').disabled = S.mode === 'online'; if (S.mode === 'puzzle' || S.mode === 'watch') $('undo').disabled = true;
   const out = [];
   const st = pos.status();
   const a = cache.get(key());
@@ -524,6 +548,8 @@ function renderCoach() {
   if (editing) status = 'Fix any wrong squares, then analyse.';
   else if (S.mode === 'demo') status = '';
   else if (S.mode === 'review') status = 'Replaying your game';
+  else if (S.mode === 'watch') status = WT.game && WT.game.status === 'over' ? 'Game over.' : `Watching: ${sideName} to move.`;
+  else if (S.mode === 'puzzle') status = PZ.solved ? 'Solved!' : PZ.failed ? 'Puzzle over.' : `Find the best move for ${sideName}.`;
   else if (S.mode === 'online') status = !ON.game ? '' : ON.game.status === 'invited' ? 'Waiting for your friend to accept\u2026' : ON.game.status === 'over' ? onlineResultText() : pos.side === S.user ? `Your move (${sideName}).` : `${esc(oppName())} is thinking\u2026`;
   else if (st === 'checkmate') status = `Checkmate. ${pos.side ? 'White' : 'Black'} wins.`;
   else if (st === 'stalemate') status = 'Stalemate: the side to move has no legal move but isn\u2019t in check. It\u2019s a draw.';
@@ -540,10 +566,13 @@ function renderCoach() {
   document.body.classList.toggle('reviewing', S.mode === 'review');
   if (S.mode === 'review') { renderRV(); return; }
   if (S.mode === 'online') { renderOnline(); return; }
+  if (S.mode === 'puzzle') { renderPuzzle(); drawArrows(); renderEval(); return; }
+  if (S.mode === 'watch') { renderWatch(); drawArrows(); renderEval(); return; }
   if (editing) { $('coach').innerHTML = ''; return; }
 
   $('hintsrow').hidden = S.mode !== 'free';
   if (S.mode === 'play') {
+    if (S.botStyle) out.push(`<section class="card drillinfo"><span class="lbl">\u{1F916} Practice bot</span><h3>Playing like ${esc(S.botStyle.name)}</h3><p class="muted">Learned from your ${S.botStyle.games} game${S.botStyle.games === 1 ? '' : 's'} together: ${esc(botAbout(S.botStyle))}. It replays their favourite opening moves.</p></section>`);
     if (quietGame()) out.push(`<section class="card"><p>No hints while you play. Play your own moves; when the game ends, the coach goes through it with you and shows what to learn.</p>${S.moves.length ? '<div class="row endrow"><button type="button" id="endgame">End game and review</button></div>' : ''}</section>`);
     $('coach').innerHTML = out.join('');
     drawArrows(); renderEval(); return;
@@ -587,6 +616,7 @@ function renderCoach() {
   }
   if (st && S.mode === 'drill') {
     const won = st === 'checkmate' && pos.side !== S.user;
+    if (won) { try { const d = JSON.parse(localStorage.getItem('cc-drills') || '{}'); if (!d[S.drill]) { d[S.drill] = Date.now(); localStorage.setItem('cc-drills', JSON.stringify(d)); window.CCAccount?.changed?.(); setTimeout(() => window.CCBadgeCheck?.(), 300); } } catch (e) {} }
     out.push(`<section class="card ${won ? 'fb great' : 'fb meh'}"><h3>${won ? 'You did it!' : 'Not quite'}</h3><p>${won ? 'That\u2019s the pattern. Try the next one, or play it again from the start.' : 'The coach escaped. Reset and try again; turn on the suggestion if you get stuck.'}</p><button type="button" id="retry">Try again</button></section>`);
   }
   if (S.mode === 'drill' && S.drill) {
@@ -669,7 +699,7 @@ function newGame(start = E.START) {
   showEditor(false); afterChange();
 }
 $('undo').addEventListener('click', () => {
-  if (S.mode === 'online') return; // no take-backs against friends
+  if (S.mode === 'online' || S.mode === 'puzzle') return; // no take-backs against friends
   if (S.mode === 'demo') { demoGo(S.demoStep - 1); return; }
   if (!S.moves.length) return;
   resetJobs();
@@ -685,11 +715,12 @@ $('flip').addEventListener('click', () => { S.flip = !S.flip; save(); renderBoar
 $('new').addEventListener('click', () => {
   if (S.mode === 'online') return;
   if (S.mode === 'drill' && S.drill) startDrill(S.drill);
+  else if (S.mode === 'puzzle') { if (PZ.kind === 'daily') { setTab('mates'); return; } startPuzzle(PZ.kind, PZ.list, PZ.i); }
   else if (S.mode === 'demo') demoGo(0);
   else newGame(S.mode === 'free' && S.start !== E.START ? S.start : E.START);
 });
 function setMode(mode) {
-  S.mode = mode; S.drill = null;
+  S.mode = mode; S.drill = null; S.botStyle = null;
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   $('playopts').hidden = mode !== 'play';
   newGame();
@@ -700,7 +731,7 @@ document.querySelectorAll('[data-color]').forEach(b => b.addEventListener('click
   document.querySelectorAll('[data-color]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
   newGame();
 }));
-$('level').addEventListener('change', e => { S.level = +e.target.value; save(); });
+$('level').addEventListener('change', e => { S.level = +e.target.value; S.botStyle = null; save(); renderCoach(); });
 $('hints').addEventListener('change', e => { S.hints = e.target.checked; save(); renderCoach(); renderBoard(); });
 
 // tabs
@@ -759,6 +790,7 @@ function renderDemo() {
 }
 $('coach').addEventListener('click', e => { if (e.target.id === 'dprev') demoGo(S.demoStep - 1); if (e.target.id === 'dnext') demoGo(S.demoStep + 1); });
 function renderLibrary() {
+  renderPuzzleLists();
   const groups = [[1, '1-step mates', 'One move and it\u2019s over. Spot these instantly.'], [2, '2-step mates', 'A check or sacrifice first, then the mate. Most need a surprising first move.'], [3, '3-step and longer mates', 'Build a net: quiet moves and checks that leave the king nowhere to go.']];
   $('patterns').innerHTML = groups.map(([n, title, sub]) => {
     const list = PATTERNS.filter(p => n === 3 ? p.n >= 3 : p.n === n);
@@ -1143,6 +1175,7 @@ function loadReviews() { try { return JSON.parse(localStorage.getItem('cc-review
 function saveReview(r) {
   const list = loadReviews(); const slim = { ...r, ts: Date.now(), items: r.items.map(c => ({ n: c.n, san: c.san, bestSan: c.bestSan, label: c.label, cat: c.cat, phase: c.phase, move: c.move, uci: c.uci, best: c.best, why: c.why, loss: c.loss })) };
   list.unshift(slim);
+  setTimeout(() => window.CCBadgeCheck?.(), 500);
   if (window.CCHistory) window.CCHistory.store(list); else { try { localStorage.setItem('cc-reviews', JSON.stringify(list.slice(0, 60))); } catch (e) {} window.CCAccount?.changed(); }
 }
 function reviewProgress(f) { const el = $('revprog'); el.hidden = f >= 1; $('revbar').style.width = Math.round(f * 100) + '%'; $('revpct').textContent = `Analysing every move\u2026 ${Math.round(f * 100)}%`; }
@@ -1501,7 +1534,7 @@ function startPostReview() {
       else if (S.timeout != null) r.result = S.timeout === S.user ? 'Lost on time' : 'Won on time';
       else if (!r.result && S.ended) r.result = 'You stopped the game';
       r.kind = S.mode === 'online' ? 'friend' : 'computer';
-      r.opp = S.mode === 'online' ? oppName() : 'Computer · ' + (LEVELS[Math.min(S.level, LEVELS.length - 1)] || LEVELS[0]).name;
+      r.opp = S.mode === 'online' ? oppName() : S.botStyle ? S.botStyle.name + ' bot' : 'Computer · ' + (LEVELS[Math.min(S.level, LEVELS.length - 1)] || LEVELS[0]).name;
       r.tc = CLK.tc ? tcLabel(CLK.tc) : 'No clock';
       review.result = r; saveReview(r); renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); return;
     }
@@ -1546,6 +1579,325 @@ $('revboard').addEventListener('click', () => {
 });
 renderPatterns();
 
+// ================= puzzles: your own mistakes + the daily challenge =================
+const PZ = { kind: '', list: [], i: 0, tries: 0, t0: 0, solved: false, failed: false, wrong: '', hint: false, locked: false };
+const pzLoad = () => { try { return JSON.parse(localStorage.getItem('cc-pz') || '{}'); } catch (e) { return {}; } };
+const pzSave = o => { try { localStorage.setItem('cc-pz', JSON.stringify(o)); } catch (e) {} window.CCAccount?.changed?.(); };
+const sanClean = s => String(s || '').replace(/[+#!?]/g, '');
+// every Mistake, Blunder or Missed mate you made in a reviewed game becomes a puzzle
+function myPuzzles() {
+  const out = [], seen = new Set();
+  for (const g of loadReviews()) {
+    if (!g.moves || !g.items || g.kind === 'pasted') continue;
+    for (const c of g.items) {
+      if (!c.best || !c.uci || c.best === c.uci || !['Mistake', 'Blunder', 'Missed mate'].includes(c.label)) continue;
+      const p = new E.Pos(g.start); let ok = true;
+      for (const u of g.moves.slice(0, c.n - 1)) { const m = p.fromUci(u); if (!m) { ok = false; break; } p.make(m); }
+      if (!ok || !p.fromUci(c.best)) continue;
+      const fen = p.fen(); if (seen.has(fen)) continue; seen.add(fen);
+      out.push({ id: (g.ts || 0) + ':' + c.n, fen, best: [c.best], played: c.san, bestSan: c.bestSan, label: c.label, why: c.why, opp: g.opp || 'the computer', when: g.ts ? new Date(g.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : (g.date || ''), ts: g.ts || 0 });
+    }
+  }
+  return out.sort((a, b) => b.ts - a.ts);
+}
+// the daily challenge: the same position for everyone, changes at midnight UTC
+function dailyDate() { return new Date().toISOString().slice(0, 10); }
+function dailyPuzzle(date = dailyDate()) {
+  const list = window.CC_DAILY || []; if (!list.length) return null;
+  const n = Math.floor(Date.parse(date + 'T00:00:00Z') / 864e5);
+  const [fen, bms] = list[((n * 37) % list.length + list.length) % list.length];
+  const p = new E.Pos(fen); const best = [];
+  for (const m of p.legal()) if (bms.some(b => sanClean(b) === sanClean(p.san(m)))) best.push(p.uci(m));
+  return { id: 'daily:' + date, date, fen, best, bestSan: bms.join(' or ') };
+}
+const dailyLoad = () => { try { return JSON.parse(localStorage.getItem('cc-daily') || '{}'); } catch (e) { return {}; } };
+function dailyRecord(r) {
+  const d = dailyLoad(); d.results = d.results || {};
+  if (d.results[r.date]) return d;
+  d.results[r.date] = { solved: r.solved, tries: r.tries, ms: r.ms };
+  const y = new Date(Date.parse(r.date + 'T00:00:00Z') - 864e5).toISOString().slice(0, 10);
+  if (r.solved) { d.streak = d.last === y ? (d.streak || 0) + 1 : 1; d.last = r.date; d.best = Math.max(d.best || 0, d.streak); }
+  else d.streak = 0;
+  const keys = Object.keys(d.results).sort(); while (keys.length > 60) delete d.results[keys.shift()];
+  try { localStorage.setItem('cc-daily', JSON.stringify(d)); } catch (e) {}
+  window.CCAccount?.changed?.();
+  window.CCDaily?.submit({ date: r.date, solved: r.solved, tries: r.tries, ms: r.ms, streak: d.streak || 0 });
+  return d;
+}
+function startPuzzle(kind, list, i = 0) {
+  const z = list[i]; if (!z) return;
+  rvStop?.(); resetJobs(); editing = null; showEditor(false);
+  Object.assign(PZ, { kind, list, i, tries: 0, t0: Date.now(), solved: false, failed: false, wrong: '', hint: false, locked: false });
+  S.mode = 'puzzle'; S.drill = null; S.demo = null; S.ended = false; S.start = z.fen; S.moves = []; rebuild();
+  S.user = z.line ? z.color : pos.side; S.flip = S.user === 1;
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  $('playopts').hidden = true; clockReset(null);
+  setTab('play'); afterChange();
+  if (z.line && pos.side !== S.user) { PZ.locked = true; setTimeout(() => { PZ.locked = false; const m = pos.fromUci(z.line[0]); if (m && S.mode === 'puzzle') doMove(m); }, 500); }
+  boardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function puzzleMoved() {
+  const z = PZ.list[PZ.i]; const u = S.moves[S.moves.length - 1];
+  if (z.line) {
+    if ((pos.side ^ 1) !== S.user) return; // the coach's move in the line
+    const idx = S.moves.length - 1;
+    if (u === z.line[idx]) {
+      PZ.wrong = '';
+      if (S.moves.length >= z.line.length) { PZ.solved = true; finishPuzzle(true); return; }
+      PZ.locked = true; setTimeout(() => { if (S.mode !== 'puzzle') return; PZ.locked = false; const m = pos.fromUci(z.line[S.moves.length]); if (m) doMove(m); }, 450);
+      return;
+    }
+    const p0 = new E.Pos(z.fen); for (const x of S.moves.slice(0, -1)) p0.make(p0.fromUci(x)); const mm = p0.fromUci(u);
+    PZ.tries++; PZ.wrong = mm ? p0.san(mm) : u; PZ.locked = true;
+    setTimeout(() => { if (S.mode !== 'puzzle') return; S.moves.pop(); rebuild(); PZ.locked = false; afterChange(); }, 700);
+    return;
+  }
+  const p0 = new E.Pos(z.fen); const m = p0.fromUci(u);
+  const mate = (() => { const q = new E.Pos(z.fen); q.make(q.fromUci(u)); return q.status() === 'checkmate'; })();
+  if (z.best.includes(u) || mate) {
+    PZ.solved = true; finishPuzzle(true); return;
+  }
+  PZ.tries++; PZ.wrong = m ? p0.san(m) : u; PZ.locked = true;
+  if (PZ.kind === 'daily' && PZ.tries >= 3) { PZ.failed = true; finishPuzzle(false); }
+  setTimeout(() => { if (S.mode !== 'puzzle') return; S.moves = []; rebuild(); PZ.locked = false; afterChange(); }, 700);
+}
+function finishPuzzle(ok) {
+  const z = PZ.list[PZ.i];
+  if (PZ.kind === 'mine' || PZ.kind === 'line') { const o = pzLoad(); o.solved = o.solved || {}; o.failed = o.failed || {}; if (ok && !PZ.failed) o.solved[z.id] = Date.now(); else o.failed[z.id] = (o.failed[z.id] || 0) + 1; o.count = (o.count || 0) + (ok && !PZ.failed ? 1 : 0); pzSave(o); }
+  if (PZ.kind === 'daily') dailyRecord({ date: z.date, solved: ok, tries: PZ.tries + (ok ? 1 : 0), ms: Date.now() - PZ.t0 });
+  window.CCBadgeCheck?.();
+  renderPuzzleLists();
+}
+function puzzleHintText(z) {
+  if (z.line) { const p = new E.Pos(z.fen); for (const x of S.moves) p.make(p.fromUci(x)); const m = p.fromUci(z.line[S.moves.length] || ''); return m ? `Move your ${NAMES[p.b[E.mFrom(m)] & 7] || 'piece'} on ${z.line[S.moves.length].slice(0, 2)}.` : ''; }
+  const p = new E.Pos(z.fen); const m = p.fromUci(z.best[0]); if (!m) return '';
+  return `Move your ${NAMES[p.b[E.mFrom(m)] & 7] || 'piece'} on ${z.best[0].slice(0, 2)}.`;
+}
+function renderPuzzle() {
+  const z = PZ.list[PZ.i]; if (!z) return;
+  const side = new E.Pos(z.fen).side ? 'Black' : 'White';
+  let h = '';
+  if (PZ.kind === 'daily') h += `<section class="card drillinfo"><span class="lbl">Daily challenge \u00b7 ${esc(z.date)}</span><h3>${side} to play and win</h3><p class="muted">Same puzzle for everyone today. You get 3 tries; your friends see how you did.</p></section>`;
+  else if (PZ.kind === 'line') h += `<section class="card drillinfo"><span class="lbl">Opening trainer ${PZ.i + 1} of ${PZ.list.length}</span><h3>${esc(z.name)} as ${z.color ? 'Black' : 'White'}</h3><p class="muted">Play your moves; the coach plays the other side. At move ${Math.floor((z.line.length - 1) / 2) + 1} you played <b>${esc(z.played)}</b> before. Find the better move.</p><p class="small muted">${Math.max(0, Math.ceil((z.line.length - S.moves.length) / 2))} of your moves to go.</p></section>`;
+  else h += `<section class="card drillinfo"><span class="lbl">Fix your mistake ${PZ.i + 1} of ${PZ.list.length}</span><h3>${side} to play. Find the best move.</h3><p class="muted">From your game vs ${esc(z.opp)}${z.when ? ' on ' + esc(z.when) : ''}. You played <b>${esc(z.played)}</b> here (${esc(z.label.toLowerCase())}).</p></section>`;
+  if (PZ.solved || PZ.failed) {
+    const p = new E.Pos(z.fen); if (z.line) for (const x of z.line.slice(0, -1)) p.make(p.fromUci(x)); const m = p.fromUci(z.best[0]);
+    const why = m ? E.explain(p, m, {}).slice(0, 2).join(' ') : '';
+    h += `<section class="card fb ${PZ.solved ? 'great' : 'meh'}"><h3>${PZ.solved ? (PZ.tries ? 'Solved!' : 'Solved first try!') : 'Out of tries'}</h3><p>The best move is <b>${esc(z.bestSan || (m ? p.san(m) : ''))}</b>. ${esc(z.why || why)}</p>
+      <div class="row">${PZ.kind !== 'daily' && PZ.i + 1 < PZ.list.length ? '<button type="button" class="primary" id="pznext">Next</button>' : ''}${PZ.kind !== 'daily' && !PZ.solved ? '<button type="button" id="pzagain">Try again</button>' : ''}<button type="button" id="pzback">Back to puzzles</button></div></section>`;
+  } else {
+    if (PZ.wrong) h += `<section class="card fb meh"><p><b>${esc(PZ.wrong)}</b> isn\u2019t it. ${PZ.kind === 'daily' ? `${3 - PZ.tries} ${3 - PZ.tries === 1 ? 'try' : 'tries'} left.` : 'Try again.'}</p></section>`;
+    h += `<section class="card"><div class="row">${!PZ.hint ? '<button type="button" id="pzhint">Hint</button>' : `<p>${esc(puzzleHintText(z))}</p>`}${PZ.kind !== 'daily' ? '<button type="button" id="pzshow">Show the answer</button>' : '<button type="button" id="pzgive">Give up</button>'}</div></section>`;
+  }
+  $('coach').innerHTML = h;
+}
+$('coach').addEventListener('click', e => {
+  if (S.mode !== 'puzzle') return;
+  const id = e.target.id;
+  if (id === 'pzhint') { PZ.hint = true; if (PZ.kind === 'daily') PZ.tries = Math.max(PZ.tries, 1); renderCoach(); }
+  else if (id === 'pzshow') { PZ.failed = true; finishPuzzle(false); afterChange(); }
+  else if (id === 'pzgive') { PZ.failed = true; finishPuzzle(false); afterChange(); }
+  else if (id === 'pznext') startPuzzle(PZ.kind, PZ.list, PZ.i + 1);
+  else if (id === 'pzagain') startPuzzle(PZ.kind, PZ.list, PZ.i);
+  else if (id === 'pzback') { setTab('mates'); $('p-mates').scrollIntoView({ block: 'start' }); }
+});
+function renderPuzzleLists() {
+  try { renderOpenings(); } catch (e) {}
+  const dz = dailyPuzzle(), d = dailyLoad(), done = dz && d.results && d.results[dz.date];
+  if ($('dailyout') && dz) {
+    $('dailyout').innerHTML = `<article class="pat daily"><div class="mini">${miniBoard(dz.fen)}</div><div><h3>${new E.Pos(dz.fen).side ? 'Black' : 'White'} to play and win</h3>
+      <p class="muted">${done ? (done.solved ? `Solved today in ${done.tries} ${done.tries === 1 ? 'try' : 'tries'} (${Math.round(done.ms / 1000)} s).` : 'Not solved today. New puzzle at midnight UTC.') : 'One puzzle a day, the same for everyone. 3 tries.'}${d.streak ? ` \u{1F525} ${d.streak}-day puzzle streak.` : ''}</p>
+      <button type="button" class="${done ? '' : 'primary'}" id="pzdaily">${done ? 'See it again' : 'Solve today\u2019s puzzle'}</button><div id="dailyboard" class="dailyboard"></div></div></article>`;
+    window.CCDaily?.board(dz.date);
+  }
+  if ($('mypuzzles')) {
+    const all = myPuzzles(), o = pzLoad(), todo = all.filter(z => !(o.solved || {})[z.id]);
+    $('mypuzzles').innerHTML = all.length ? `<p class="muted">${todo.length ? `${todo.length} position${todo.length === 1 ? '' : 's'} from your games where you went wrong. Find the move you missed.` : 'You\u2019ve fixed every mistake from your games. Play more games for new puzzles.'} Solved so far: ${Object.keys(o.solved || {}).length}.</p>
+      <div class="row">${todo.length ? `<button type="button" class="primary" id="pzmine">Start (${Math.min(5, todo.length)} puzzle${Math.min(5, todo.length) === 1 ? '' : 's'})</button>` : ''}${all.length - todo.length ? `<button type="button" id="pzredo">Redo solved ones</button>` : ''}</div>`
+      : '<p class="muted">Play a game against the computer or a friend. Every mistake you make turns into a puzzle here, so you practise exactly what you get wrong.</p>';
+  }
+}
+document.addEventListener('click', e => {
+  const id = e.target.id;
+  if (id === 'pzdaily') { const dz = dailyPuzzle(); const d = dailyLoad(); if (dz) { startPuzzle('daily', [dz], 0); if (d.results && d.results[dz.date]) { PZ.solved = d.results[dz.date].solved; PZ.failed = !PZ.solved; renderCoach(); } } }
+  else if (id === 'pzmine') { const o = pzLoad(); startPuzzle('mine', myPuzzles().filter(z => !(o.solved || {})[z.id]).slice(0, 5), 0); }
+  else if (id === 'pzredo') { const o = pzLoad(); startPuzzle('mine', myPuzzles().filter(z => (o.solved || {})[z.id]), 0); }
+});
+
+// ================= coach voice =================
+const VOICE = { on: localStorage.getItem('cc-voice') === 'on', last: '' };
+const PN = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
+function sanWords(s) {
+  if (/^O-O-O/.test(s)) return 'castles queenside' + (s.includes('#') ? ', checkmate' : s.includes('+') ? ', check' : '');
+  if (/^O-O/.test(s)) return 'castles kingside' + (s.includes('#') ? ', checkmate' : s.includes('+') ? ', check' : '');
+  const m = /^([KQRBN])?([a-h]?[1-8]?)(x)?([a-h][1-8])(=([QRBN]))?([+#])?$/.exec(s); if (!m) return s;
+  let w = (m[1] ? PN[m[1]] : 'pawn') + (m[3] ? ' takes ' : ' to ') + m[4];
+  if (m[6]) w += ', promotes to ' + PN[m[6]];
+  if (m[7] === '+') w += ', check'; if (m[7] === '#') w += ', checkmate';
+  return w;
+}
+const speakable = t => String(t || '').replace(/\b(?:O-O-O|O-O|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8](?:=[QRBN])?|[a-h][1-8](?:=[QRBN])?(?=[+#]))[+#]?/g, a => sanWords(a)).replace(/\u2026/g, '. ').replace(/\s+/g, ' ').trim();
+function speak(text) {
+  if (!VOICE.on || !('speechSynthesis' in window) || !text) return;
+  const u = new SpeechSynthesisUtterance(speakable(text)); u.rate = 1.02; u.lang = 'en-US';
+  const v = speechSynthesis.getVoices().find(x => /^en/i.test(x.lang) && /natural|google|samantha|aria|jenny/i.test(x.name)) || speechSynthesis.getVoices().find(x => /^en/i.test(x.lang));
+  if (v) u.voice = v;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function voiceAfter() {
+  if (!VOICE.on) return;
+  const c = $('coach'); let text = '';
+  if (S.mode === 'review') text = c.querySelector('.rp-info')?.innerText || '';
+  else if (S.mode === 'puzzle') { const f = c.querySelector('.fb'); text = f ? [...f.querySelectorAll('h3,p')].map(x => x.innerText).join(' ') : (c.querySelector('.drillinfo h3')?.innerText || ''); }
+  else if ((S.mode === 'play' || S.mode === 'online' || S.mode === 'drill') && S.moves.length) {
+    const p = new E.Pos(S.start); for (const u of S.moves.slice(0, -1)) p.make(p.fromUci(u));
+    const m = p.fromUci(S.moves[S.moves.length - 1]);
+    if (m && p.side !== S.user) text = (S.mode === 'online' ? oppName() : 'The computer') + ' plays ' + p.san(m) + '.';
+    const st = pos.status(); if (st === 'checkmate') text += pos.side === S.user ? ' Checkmate. You lost this one.' : ' Checkmate! You win.';
+  } else text = c.querySelector('.fb')?.innerText || '';
+  const key = S.mode + '|' + (S.mode === 'puzzle' ? PZ.kind + PZ.i + PZ.tries : S.moves.length) + '|' + text;
+  if (!text || key === VOICE.last) return;
+  VOICE.last = key; speak(text);
+}
+function voiceButton() { const b = $('voice'); if (!b) return; b.setAttribute('aria-pressed', String(VOICE.on)); b.textContent = VOICE.on ? '\u{1F50A} Voice on' : '\u{1F507} Voice'; }
+$('voice')?.addEventListener('click', () => {
+  VOICE.on = !VOICE.on; localStorage.setItem('cc-voice', VOICE.on ? 'on' : 'off'); voiceButton();
+  if (VOICE.on) { VOICE.last = ''; speak('Coach voice is on. I\u2019ll read the explanations to you.'); } else if ('speechSynthesis' in window) speechSynthesis.cancel();
+});
+if (!('speechSynthesis' in window) && $('voice')) $('voice').hidden = true;
+voiceButton();
+
+// ================= opening trainer =================
+const OPENINGS = [
+  ['e4 e5 Nf3 Nc6 Bb5', 'Ruy Lopez'], ['e4 e5 Nf3 Nc6 Bc4 Bc5', 'Italian Game'], ['e4 e5 Nf3 Nc6 Bc4 Nf6', 'Two Knights Defence'], ['e4 e5 Nf3 Nc6 Bc4', 'Italian Game'],
+  ['e4 e5 Nf3 Nc6 d4', 'Scotch Game'], ['e4 e5 Nf3 Nc6 Nc3 Nf6', 'Four Knights Game'], ['e4 e5 Nf3 Nf6', 'Petrov Defence'], ['e4 e5 Nf3 d6', 'Philidor Defence'],
+  ['e4 e5 Nf3', 'King\u2019s Knight Opening'], ['e4 e5 f4', 'King\u2019s Gambit'], ['e4 e5 Nc3', 'Vienna Game'], ['e4 e5 Bc4', 'Bishop\u2019s Opening'], ['e4 e5 Qh5', 'Early queen attack (Wayward Queen)'],
+  ['e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6', 'Sicilian, Najdorf'], ['e4 c5 Nc3', 'Sicilian, Closed'], ['e4 c5 c3', 'Sicilian, Alapin'], ['e4 c5', 'Sicilian Defence'],
+  ['e4 e6', 'French Defence'], ['e4 c6', 'Caro-Kann Defence'], ['e4 d5', 'Scandinavian Defence'], ['e4 d6', 'Pirc Defence'], ['e4 g6', 'Modern Defence'], ['e4 Nf6', 'Alekhine Defence'], ['e4 Nc6', 'Nimzowitsch Defence'], ['e4', 'King\u2019s Pawn Opening'],
+  ['d4 d5 c4 e6', 'Queen\u2019s Gambit Declined'], ['d4 d5 c4 dxc4', 'Queen\u2019s Gambit Accepted'], ['d4 d5 c4 c6', 'Slav Defence'], ['d4 d5 c4', 'Queen\u2019s Gambit'],
+  ['d4 d5 Bf4', 'London System'], ['d4 Nf6 Bf4', 'London System'], ['d4 d5 Nf3 Nf6 Bf4', 'London System'],
+  ['d4 Nf6 c4 g6 Nc3 Bg7 e4', 'King\u2019s Indian Defence'], ['d4 Nf6 c4 e6 Nc3 Bb4', 'Nimzo-Indian Defence'], ['d4 Nf6 c4 e6 Nf3 b6', 'Queen\u2019s Indian Defence'], ['d4 Nf6 c4 g6 Nc3 d5', 'Gr\u00fcnfeld Defence'], ['d4 Nf6 c4 c5', 'Benoni Defence'], ['d4 Nf6', 'Indian Defence'],
+  ['d4 f5', 'Dutch Defence'], ['d4 d5', 'Queen\u2019s Pawn Game'], ['d4', 'Queen\u2019s Pawn Opening'],
+  ['c4', 'English Opening'], ['Nf3', 'R\u00e9ti Opening'], ['f4', 'Bird\u2019s Opening'], ['b3', 'Nimzo-Larsen Attack'], ['g3', 'King\u2019s Fianchetto Opening']
+];
+function sansOf(start, moves, n) { const p = new E.Pos(start); const out = []; for (const u of moves.slice(0, n)) { const m = p.fromUci(u); if (!m) break; out.push(p.san(m).replace(/[+#]/g, '')); p.make(m); } return out; }
+function openingName(sans) { const s = sans.join(' '); let best = null; for (const [line, name] of OPENINGS) if ((s + ' ').startsWith(line + ' ') && (!best || line.length > best[0].length)) best = [line, name]; return best ? best[1] : 'Unusual opening'; }
+function lineText(start, moves) { const p = new E.Pos(start); const parts = []; for (const u of moves) { const m = p.fromUci(u); if (!m) break; parts.push((p.side === 0 ? p.full + '.' : (parts.length ? '' : p.full + '\u2026')) + p.san(m)); p.make(m); } return parts.join(' '); }
+function openingStats() {
+  const games = loadReviews().filter(g => g.moves && g.kind !== 'pasted' && g.start === E.START);
+  const rep = {}, wrong = {};
+  for (const g of games) {
+    const sans = sansOf(g.start, g.moves, 16), name = openingName(sans), k = (g.color ? 'b' : 'w') + '|' + name;
+    const r = rep[k] || (rep[k] = { name, color: g.color, games: 0, wins: 0, acc: [], first: sans.slice(0, 4).join(' ') });
+    r.games++; if (/won|you win/i.test(g.result || '')) r.wins++;
+    const op = (g.items || []).filter(c => c.n <= 20 && c.label);
+    if (op.length) r.acc.push(op.filter(c => c.label === 'Best' || c.label === 'Good').length / op.length);
+    const bad = (g.items || []).find(c => c.n <= 20 && ['Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].includes(c.label) && c.best && c.best !== c.uci);
+    if (bad) {
+      const line = g.moves.slice(0, bad.n - 1).concat(bad.best), key = line.join(' ');
+      const w = wrong[key] || (wrong[key] = { line, color: g.color, times: 0, played: bad.san, bestSan: bad.bestSan, why: bad.why, label: bad.label, name: openingName(sansOf(g.start, line, 16)) });
+      w.times++;
+    }
+  }
+  return { rep: Object.values(rep).sort((a, b) => b.games - a.games), wrong: Object.values(wrong).sort((a, b) => b.times - a.times || a.line.length - b.line.length) };
+}
+function renderOpenings() {
+  const el = $('openingsout'); if (!el) return;
+  const { rep, wrong } = openingStats();
+  if (!rep.length) { el.innerHTML = '<p class="muted">Play a few games and the coach will find the openings you play most, and the moves where you go wrong in them.</p>'; return; }
+  el.innerHTML = `<div class="oprep">${rep.slice(0, 6).map(r => `<div class="opitem"><b>${esc(r.name)}</b><span class="small muted">as ${r.color ? 'Black' : 'White'} \u00b7 ${r.games} game${r.games === 1 ? '' : 's'} \u00b7 won ${r.wins}${r.acc.length ? ` \u00b7 opening accuracy ${Math.round(r.acc.reduce((a, b) => a + b, 0) / r.acc.length * 100)}%` : ''}</span></div>`).join('')}</div>
+    ${wrong.length ? `<h3 class="grp">Lines to fix</h3><p class="muted small">You play the line from the start; the coach plays the other side. Play your moves, and find the better move where you went wrong before.</p>
+    ${wrong.slice(0, 6).map((w, i) => `<article class="opline"><div><b>${esc(w.name)}</b> <span class="small muted">as ${w.color ? 'Black' : 'White'}${w.times > 1 ? ` \u00b7 went wrong ${w.times} times` : ''}</span><p class="small">${esc(lineText(E.START, w.line.slice(0, -1)))} <span class="bad">\u2026you played ${esc(w.played)}</span></p></div><button type="button" data-opdrill="${i}">Train this line</button></article>`).join('')}
+    ${wrong.length > 1 ? '<button type="button" class="primary" id="opall">Train all my lines</button>' : ''}` : '<p class="muted small">No opening mistakes in your reviewed games. Nice!</p>'}`;
+}
+function openingDrillList(idx) {
+  const w = openingStats().wrong; const pick = idx == null ? w.slice(0, 6) : [w[idx]];
+  return pick.filter(Boolean).map(x => ({ id: 'op:' + x.line.join(''), fen: E.START, line: x.line, color: x.color, best: [x.line[x.line.length - 1]], bestSan: x.bestSan, played: x.played, label: x.label, why: x.why, name: x.name }));
+}
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-opdrill]'); if (d) { startPuzzle('line', openingDrillList(+d.dataset.opdrill), 0); return; }
+  if (e.target.id === 'opall') startPuzzle('line', openingDrillList(null), 0);
+});
+
+// ================= watch a friend's game live =================
+const WT = { id: null, game: null };
+function watchStart(id, game) {
+  rvStop(); resetJobs(); editing = null; showEditor(false);
+  WT.id = id; WT.game = game;
+  S.mode = 'watch'; S.drill = null; S.demo = null; S.ended = false; S.botStyle = null;
+  S.start = game.start || E.START; S.moves = (game.moves || []).slice(); S.user = 0; S.flip = false; rebuild();
+  document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+  $('playopts').hidden = true; clockReset(null);
+  setTab('play'); afterChange();
+  if (S.moves.length) ensureAnalysis(key(S.moves.length - 1), () => { if (S.mode === 'watch') renderCoach(); });
+  boardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function watchUpdate(id, game) {
+  if (S.mode !== 'watch' || id !== WT.id) return;
+  const before = S.moves.length; WT.game = game;
+  const moves = game.moves || [];
+  if (moves.length !== before) { S.moves = moves.slice(); rebuild(); afterChange(); }
+  else renderCoach();
+}
+function renderWatch() {
+  const g = WT.game || {}; const n = S.moves.length;
+  const fb = n ? feedbackFor(n) : null;
+  const p = new E.Pos(S.start); for (const u of S.moves.slice(0, -1)) p.make(p.fromUci(u));
+  const mover = n ? (p.side ? g.blackName : g.whiteName) : '';
+  const res = g.status === 'over' ? (g.result === '1-0' ? `${g.whiteName} won` : g.result === '0-1' ? `${g.blackName} won` : g.result === '1/2-1/2' ? 'Draw' : 'Game ended') + (g.reason ? ` (${g.reason === 'time' ? 'on time' : g.reason})` : '') : '';
+  $('coach').innerHTML = `<section class="card drillinfo"><span class="lbl">\u{1F441} Watching live</span><h3>${esc(g.whiteName || 'White')} (White) vs ${esc(g.blackName || 'Black')} (Black)</h3><p class="muted">${res ? esc(res) + '.' : `${esc(pos.side ? g.blackName : g.whiteName)} to move.`} The coach comments on every move. Only you see the comments.</p></section>
+    ${fb ? `<section class="card fb ${fb.tone}"><h3>${esc(mover)} played ${esc(fb.san)}: ${esc(fb.label)}</h3><p>${esc(fb.text)}</p>${fb.why.length ? `<ul>${fb.why.slice(0, 2).map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}</section>` : n ? '<section class="card"><p class="muted">The coach is looking at the last move\u2026</p></section>' : '<section class="card"><p class="muted">Waiting for the first move.</p></section>'}
+    <section class="card"><button type="button" id="watchstop">Stop watching</button></section>`;
+  if (n && !fb) { const k1 = key(n - 1), k2 = key(n); ensureAnalysis(k1, () => ensureAnalysis(k2, () => { if (S.mode === 'watch' && key() === k2) renderCoach(); })); }
+}
+$('coach').addEventListener('click', e => { if (e.target.id === 'watchstop') { window.CCWatch?.stop(); WT.id = null; newGame(); } });
+
+// ================= a bot that plays like your friend =================
+function friendGames(name) { return loadReviews().filter(g => g.kind === 'friend' && g.opp === name && g.moves && g.start === E.START); }
+function botProfile(name) {
+  const games = friendGames(name); if (!games.length) return null;
+  const book = {}; let moves = 0, caps = 0, checks = 0, qEarly = 0, castleAt = [], wins = 0, losses = 0;
+  const first = {};
+  for (const g of games) {
+    const them = g.color ^ 1; const p = new E.Pos(g.start); let qDone = false, castled = false;
+    if (/won/i.test(g.result || '')) losses++; else if (/lost/i.test(g.result || '')) wins++;
+    g.moves.forEach((u, i) => {
+      const m = p.fromUci(u); if (!m) return;
+      if (p.side === them) {
+        if (i < 24) { const k = p.fen().split(' ').slice(0, 4).join(' '); (book[k] = book[k] || []).push(u); }
+        if (i < 2) { const s = p.san(m); first[s] = (first[s] || 0) + 1; }
+        if (i < 80) { moves++; if (E.mFlag(m) & 1) caps++; }
+        if ((p.b[E.mFrom(m)] & 7) === 5 && i < 16 && !qDone) { qDone = true; qEarly++; }
+        if ((p.b[E.mFrom(m)] & 7) === 6 && Math.abs(E.mTo(m) - E.mFrom(m)) === 2 && !castled) { castled = true; castleAt.push(i); }
+      }
+      p.make(m);
+      if (p.side !== them && i < 80 && p.inCheck()) checks++;
+    });
+  }
+  const aggr = Math.max(0, Math.min(1.5, ((caps + checks) / Math.max(1, moves) - 0.18) * 5));
+  const decided = wins + losses, wr = decided ? wins / decided : 0.5;
+  const noise = Math.round(Math.max(30, Math.min(200, 140 - wr * 110)));
+  const fav = Object.entries(first).sort((a, b) => b[1] - a[1])[0];
+  return { kind: 'style', name, depth: 2, noise, aggr: +aggr.toFixed(2), queen: qEarly / games.length, castle: castleAt.length / games.length, book, games: games.length, wr, fav: fav ? fav[0] : '' };
+}
+function botAbout(b) {
+  const t = [];
+  t.push(b.aggr > 0.7 ? 'loves captures and checks' : b.aggr < 0.25 ? 'plays quietly and avoids trades' : 'balances attack and defence');
+  if (b.queen > 0.5) t.push('brings the queen out early');
+  if (b.castle < 0.4) t.push('often skips castling');
+  if (b.fav) t.push(`likes to start with ${b.fav}`);
+  return t.join(', ');
+}
+function startBot(name, colour = 0) {
+  const b = botProfile(name); if (!b) return false;
+  S.botStyle = b; S.user = colour; S.mode = 'play';
+  document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mode === 'play')));
+  $('playopts').hidden = false;
+  newGame(); S.botStyle = b; S.flip = colour === 1; setTab('play'); afterChange();
+  boardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  return true;
+}
+
 // ================= boot =================
 function start(d) {
   try { const c = JSON.parse(localStorage.getItem('cc-cal') || 'null'); if (c) V.importCal(c); } catch (e) {}
@@ -1560,6 +1912,8 @@ function start(d) {
   window.claude?.hot?.snapshot?.(() => save());
 }
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
+setTimeout(() => window.CCBadgeCheck?.(), 2500);
+addEventListener('cc-synced', () => { renderPuzzleLists(); });
 // open a saved game from the account page (login.html links to ./#replay=<ts>)
 function openReplayFromHash() {
   const m = /^#replay=(\d+)/.exec(location.hash); if (!m) return;
@@ -1569,5 +1923,5 @@ function openReplayFromHash() {
 }
 openReplayFromHash(); addEventListener('hashchange', openReplayFromHash);
 addEventListener('cc-synced', () => { if (/^#replay=/.test(location.hash)) openReplayFromHash(); });
-window.__cc = { quietGame, tcGet, openOnline, onlineUpdate, get onlineId() { return S.mode === 'online' ? ON.id : null; }, applyLiveBoard, live, S, E, V, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
+window.__cc = { watchStart, watchUpdate, get watchId() { return S.mode === 'watch' ? WT.id : null; }, startBot, botProfile, botAbout, renderPuzzleLists, dailyPuzzle, startPuzzle, get PZ() { return PZ; }, quietGame, tcGet, openOnline, onlineUpdate, get onlineId() { return S.mode === 'online' ? ON.id : null; }, applyLiveBoard, live, S, E, V, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
 }

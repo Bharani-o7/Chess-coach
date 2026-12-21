@@ -33,7 +33,7 @@ function listen() {
       // my challenge was accepted: open it
       if (g.status === 'active' && g.invitedBy === uid && F.waitingFor === g.id) { F.waitingFor = null; window.__cc.openOnline(g.id, g, uid); }
     }
-    render();
+    render(); setTimeout(presencePlayingCheck, 500);
   }, err));
 }
 function err(e) { F.msg = 'Connection problem: ' + (e.code || e.message); render(); }
@@ -107,8 +107,15 @@ const FRESH = 150000;
 let beat = null, staleTimer = null;
 function presenceWrite(on) {
   if (!F.user || !F.profile) return;
-  const f = fs(); f.setDoc(f.doc(db(), 'presence', F.user.uid), { name: F.profile.username, display: window.CCAccount.state.profile?.displayName || F.profile.displayName || F.profile.username, avatar: window.CCAccount.state.profile?.avatar || '', lastSeen: f.serverTimestamp(), online: on }, { merge: true }).catch(() => {});
+  const f = fs(); f.setDoc(f.doc(db(), 'presence', F.user.uid), { name: F.profile.username, display: window.CCAccount.state.profile?.displayName || F.profile.displayName || F.profile.username, avatar: window.CCAccount.state.profile?.avatar || '', playing: on ? playingNow() : null, lastSeen: f.serverTimestamp(), online: on }, { merge: true }).catch(() => {});
 }
+function playingNow() {
+  const id = window.__cc?.onlineId; const g = id && F.games.find(x => x.id === id);
+  return g && g.status === 'active' ? { id, w: g.whiteName || '', b: g.blackName || '' } : null;
+}
+let lastPlaying = '';
+function presencePlayingCheck() { const p = JSON.stringify(playingNow()); if (p !== lastPlaying) { lastPlaying = p; presenceWrite(true); } }
+setInterval(() => { if (F.user && F.profile) presencePlayingCheck(); }, 5000);
 function presenceStart() {
   clearInterval(beat); clearInterval(staleTimer);
   presenceWrite(true);
@@ -206,7 +213,7 @@ function render() {
     <section class="card"><h3>Add a friend</h3><form id="addform" class="frow"><input id="addname" placeholder="Their username" autocomplete="off" autocapitalize="none"><button class="primary" type="submit">Add</button></form><p class="authmsg" id="addmsg">${esc(F.msg)}</p>
       ${inReq.length ? `<h4>Friend requests</h4>${inReq.map(r => `<div class="fitem"><span><b>${esc(r.fromName)}</b> <span class="muted small">${ago(r.created)}</span></span><span><button type="button" class="primary" data-accept="${r.id}">Accept</button><button type="button" data-decline="${r.id}">Decline</button></span></div>`).join('')}` : ''}
       ${outReq.length ? `<h4>Waiting for them to accept</h4>${outReq.map(r => `<div class="fitem"><span>${esc(r.toName)}</span><button type="button" data-decline="${r.id}">Cancel</button></div>`).join('')}` : ''}</section>
-    <section class="card"><h3>Friends</h3>${fr.length ? fr.map(x => `<div class="fitem"><span class="fwho"><span class="avwrap">${window.CCAvatar ? window.CCAvatar.html(F.presData?.[x.uid]?.avatar, F.presData?.[x.uid]?.display || x.name, 'sm') : ''}<i class="odot ${F.online[x.uid] ? 'on' : ''}" title="${F.online[x.uid] ? 'Online now' : 'Offline'}"></i></span><b>${esc(F.presData?.[x.uid]?.display && F.presData[x.uid].display.toLowerCase() !== x.name ? F.presData[x.uid].display + ' (@' + x.name + ')' : x.name)}</b> <span class="small ${F.online[x.uid] ? 'yourturn' : 'muted'}">${F.online[x.uid] ? 'online' : ''}</span></span><span class="chal"><select data-col="${x.uid}" aria-label="Your colour"><option value="r">Random</option><option value="w">White</option><option value="b">Black</option></select><button type="button" class="primary" data-chal="${x.uid}">Challenge</button></span></div>`).join('') : '<p class="muted">No friends yet. Add one above or share your link.</p>'}
+    <section class="card"><h3>Friends</h3>${fr.length ? fr.map(x => `<div class="fitem"><span class="fwho"><span class="avwrap">${window.CCAvatar ? window.CCAvatar.html(F.presData?.[x.uid]?.avatar, F.presData?.[x.uid]?.display || x.name, 'sm') : ''}<i class="odot ${F.online[x.uid] ? 'on' : ''}" title="${F.online[x.uid] ? 'Online now' : 'Offline'}"></i></span><b>${esc(F.presData?.[x.uid]?.display && F.presData[x.uid].display.toLowerCase() !== x.name ? F.presData[x.uid].display + ' (@' + x.name + ')' : x.name)}</b> <span class="small ${F.online[x.uid] ? 'yourturn' : 'muted'}">${F.online[x.uid] ? 'online' : ''}</span></span><span class="chal">${F.online[x.uid] && F.presData?.[x.uid]?.playing && F.presData[x.uid].playing.id !== window.__cc?.onlineId ? `<button type="button" data-watch="${esc(F.presData[x.uid].playing.id)}" title="Watch ${esc(F.presData[x.uid].playing.w)} vs ${esc(F.presData[x.uid].playing.b)}">\u{1F441} Watch</button>` : ''}${window.__cc?.botProfile?.(x.name) ? `<button type="button" data-bot="${esc(x.name)}" title="Practise against a bot that plays like ${esc(x.name)}">\u{1F916} Practise</button>` : ''}<select data-col="${x.uid}" aria-label="Your colour"><option value="r">Random</option><option value="w">White</option><option value="b">Black</option></select><button type="button" class="primary" data-chal="${x.uid}">Challenge</button></span></div>`).join('') : '<p class="muted">No friends yet. Add one above or share your link.</p>'}
       ${notifyRow()}
       ${mine.length ? `<p class="small muted">Waiting for ${mine.map(g => esc(opp(g))).join(', ')} to accept your challenge.</p>` : ''}</section>
     ${done.length ? `<section class="card"><h3>Finished games</h3>${done.map(g => { const w = (g.result === '1-0' && g.white === uid) || (g.result === '0-1' && g.black === uid); return `<div class="fitem"><span><b>${esc(opp(g))}</b> <span class="small muted">${g.result === '1/2-1/2' ? 'Draw' : g.reason === 'declined' ? 'Declined' : w ? 'Won' : 'Lost'} \u00b7 ${(g.moves || []).length} moves</span></span>${(g.moves || []).length ? `<button type="button" data-open="${g.id}">Review</button>` : ''}</div>`; }).join('')}</section>` : ''}`;
@@ -228,6 +235,8 @@ document.addEventListener('click', async e => {
   if (e.target.closest('#notifyoff')) { localStorage.setItem('cc-notify-online', 'off'); render(); return; }
   const fo = e.target.closest('[data-fochal]'); if (fo) { $('toast').hidden = true; window.__cc?.setTab?.('friends'); document.querySelector('[data-tab="friends"]')?.click(); return; }
   if (e.target.closest('[data-fodismiss]')) { $('toast').hidden = true; return; }
+  const wb = e.target.closest('[data-watch]'); if (wb) { window.CCWatch.start(wb.dataset.watch); return; }
+  const bb = e.target.closest('[data-bot]'); if (bb) { window.__cc.startBot(bb.dataset.bot, 0); return; }
   const t = e.target.closest('[data-accept],[data-decline],[data-chal],[data-acc],[data-dec],[data-open],#copylink'); if (!t || !F.user) return;
   const f = fs(), d = db();
   try {
@@ -260,3 +269,42 @@ const wait = setInterval(() => {
     else render();
   });
 }, 30);
+
+// ---------- daily challenge: share your result, see your friends' ----------
+const boardCache = {};
+window.CCDaily = {
+  async submit(r) {
+    if (!F.user || !F.profile) return;
+    const f = fs(), ref = f.doc(db(), 'daily', r.date, 'results', F.user.uid);
+    try {
+      await f.setDoc(ref, { name: F.profile.username, display: window.CCAccount.state.profile?.displayName || F.profile.displayName || F.profile.username, solved: !!r.solved, tries: r.tries | 0, ms: Math.round(r.ms) | 0, streak: r.streak | 0, at: f.serverTimestamp() });
+    } catch (e) {}
+    delete boardCache[r.date]; this.board(r.date);
+  },
+  async board(date) {
+    const el = $('dailyboard'); if (!el) return;
+    if (!F.user || !F.profile) { el.innerHTML = '<p class="small muted">Log in and pick a username in Friends to see how your friends did.</p>'; return; }
+    const ids = [F.user.uid, ...friends().map(x => x.uid)];
+    if (!boardCache[date] || Date.now() - boardCache[date].t > 15000) {
+      const f = fs();
+      const rows = await Promise.all(ids.map(uid => f.getDoc(f.doc(db(), 'daily', date, 'results', uid)).then(s => s.exists() ? { uid, ...s.data() } : null).catch(() => null)));
+      boardCache[date] = { t: Date.now(), rows: rows.filter(Boolean) };
+    }
+    const rows = boardCache[date].rows.slice().sort((a, b) => (b.solved - a.solved) || (a.tries - b.tries) || (a.ms - b.ms));
+    const waiting = friends().filter(x => !rows.some(r => r.uid === x.uid)).map(x => x.name);
+    el.innerHTML = `<h4>Friends today</h4>${rows.length ? `<ol class="lboard">${rows.map((r, i) => `<li class="${r.uid === F.user.uid ? 'me' : ''}"><span class="rk">${r.solved ? i + 1 : '\u2013'}</span><b>${esc(r.uid === F.user.uid ? 'You' : (r.display || r.name))}</b><span class="small muted">${r.solved ? `${r.tries} ${r.tries === 1 ? 'try' : 'tries'} \u00b7 ${Math.round(r.ms / 1000)} s` : 'not solved'}${r.streak > 1 ? ` \u00b7 \u{1F525} ${r.streak}` : ''}</span></li>`).join('')}</ol>` : '<p class="small muted">Nobody has tried it yet.</p>'}${waiting.length ? `<p class="small muted">Not played yet: ${waiting.map(esc).join(', ')}</p>` : ''}`;
+  }
+};
+
+// ---------- watch a friend's game ----------
+let watchUnsub = null;
+window.CCWatch = {
+  start(id) {
+    this.stop(); const f = fs(); let first = true;
+    watchUnsub = f.onSnapshot(f.doc(db(), 'games', id), s => {
+      if (!s.exists()) return; const g = s.data();
+      if (first) { first = false; window.__cc.watchStart(id, g); } else window.__cc.watchUpdate(id, g);
+    }, e => { F.msg = 'Couldn\u2019t open that game (' + (e.code || e.message) + ').'; render(); });
+  },
+  stop() { if (watchUnsub) watchUnsub(); watchUnsub = null; }
+};

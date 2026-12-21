@@ -2,6 +2,9 @@
 // When you publish a change: bump VERSION in sw.js, and put a line about it in NOTES below.
 (function () {
   const NOTES = {
+    'chess-coach-v20': 'Watch your friends\u2019 games live with the coach commenting on every move, and practise against a bot that plays like your friend (Friends tab).',
+    'chess-coach-v19': 'Turn on the coach\u2019s voice with the Voice button under the board. New Opening trainer in Puzzles drills the lines where you went wrong.',
+    'chess-coach-v18': 'New Puzzles tab: a daily challenge with a friends leaderboard, and puzzles made from your own mistakes. Your profile now has badges and a Coach rating.',
     'chess-coach-v16': 'New: tap your name at the top for your profile. Change your name and picture, see your daily streak, your game history and a chart of how you are improving. Friends now show who is online.',
     'chess-coach-v15': 'New on your profile: your game history, a progress chart that shows whether you are playing better, and starred games kept for good. In Friends you now see who is online and get an alert when a friend comes online.',
     'chess-coach-v14': 'Tap your name at the top to see every game you played against the computer and friends. Tap one to replay it with the coach, and star the ones you want to keep forever.',
