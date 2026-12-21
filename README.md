@@ -14,11 +14,13 @@ On a phone: open the link, then use **Add to Home screen** from the browser menu
 
 ## What it does
 
-- **Coach:** play the computer at 4 levels, or enter a game move by move. It draws the best move as an arrow, explains why, grades your moves (Best, Mistake, Blunder...), warns about threats and spots forced checkmates.
+- **Coach:** play the computer (Easy, Medium, Hard), or enter a game move by move. It draws the best move as an arrow, explains why, grades your moves (Best, Mistake, Blunder...), warns about threats and spots forced checkmates.
 - **Think it through:** see the coach reason like a strong player: what your opponent wants, every check and capture with a verdict, the top 3 candidate moves with their lines, and the final decision.
 - **Screenshot:** upload, drop or paste (Ctrl+V) a screenshot. It finds the board, reads the pieces and gives you the next move. Tap any square to fix a misread piece. Paste one screenshot of a starting position once, and it learns your site's piece style.
 - **Live screen share:** share the tab or window with your game. It reads the board about once a second and updates the suggestion whenever it's your turn (Chrome or Edge on a computer).
 - **Checkmates:** 14 mate patterns grouped by number of steps (1, 2, 3+). Each has written steps, a "Watch the steps" replay and a practice mode. Also 6 opening traps and endgame drills (K+Q, K+R, two rooks).
+- **Friends:** pick a username, add friends (or share your invite link), challenge them to a live game with a clock (1, 3, 3+2, 5, 10, 15+10, 30 minutes or your own). No undo in friend games; you can offer a draw or resign. After the game you get the same move-by-move review.
+- **Clocks:** the same clock choices work against the computer. Run out of time and you lose.
 - **My games:** paste a game (PGN from chess.com or lichess) for your accuracy, mistake counts and key moments. Across games it builds a profile of the mistakes you repeat and what to practise.
 
 ## How strong is it?
@@ -41,14 +43,63 @@ One-time setup (about 10 minutes):
 4. In the left menu open **Build > Authentication > Get started**. Under **Sign-in method**, turn on **Email/Password**, and turn on **Google** (pick your support email).
 5. Still in Authentication, open **Settings > Authorized domains** and add `bharani-o7.github.io`.
 6. Open **Build > Firestore Database > Create database**. Pick a location near you and start in **production mode**.
-7. In Firestore open the **Rules** tab, replace everything with the rules below, and click **Publish**. They let each person read and write only their own progress.
+7. In Firestore open the **Rules** tab, replace everything with the contents of [`firestore.rules`](firestore.rules) (also below), and click **Publish**. Each person can only change their own progress, friends can only see games they play in, and a move is accepted only from the player whose turn it is.
 
 ```
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+
+    // each person's own saved progress
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    // usernames: anyone logged in can look one up; you can only claim a free one for yourself
+    match /usernames/{name} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid && name.matches('^[a-z0-9_]{3,20}$');
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+    match /profiles/{uid} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // friend requests: only the two people involved can see them; only the receiver can accept
+    match /friendRequests/{id} {
+      allow read: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.from == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && id == request.resource.data.from + '_' + request.resource.data.to;
+      allow update: if signedIn() && resource.data.to == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updated'])
+        && request.resource.data.status == 'accepted';
+      allow delete: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+    }
+
+    // games: only the two players can see or change a game; a move can only be added by the player whose turn it is
+    match /games/{id} {
+      allow read: if signedIn() && request.auth.uid in resource.data.players;
+      allow create: if signedIn() && request.resource.data.invitedBy == request.auth.uid
+        && request.auth.uid in request.resource.data.players
+        && request.resource.data.players.size() == 2
+        && request.resource.data.moves.size() == 0
+        && request.resource.data.status == 'invited';
+      allow update: if signedIn() && request.auth.uid in resource.data.players
+        && resource.data.status != 'over'
+        && request.resource.data.players == resource.data.players
+        && request.resource.data.white == resource.data.white
+        && request.resource.data.black == resource.data.black
+        && request.resource.data.invitedBy == resource.data.invitedBy
+        && (request.resource.data.moves == resource.data.moves
+          || (resource.data.status == 'active'
+            && request.resource.data.moves.size() == resource.data.moves.size() + 1
+            && request.resource.data.turn != resource.data.turn
+            && ((resource.data.turn == 'w' && request.auth.uid == resource.data.white)
+              || (resource.data.turn == 'b' && request.auth.uid == resource.data.black))));
+      allow delete: if signedIn() && request.auth.uid in resource.data.players && resource.data.status == 'invited';
     }
   }
 }
@@ -78,7 +129,7 @@ git commit -m "Describe your change"
 git push
 ```
 
-GitHub Pages updates the live site about a minute after each push. Bump `VERSION` in `sw.js` whenever you change files, so installed copies pick up the update.
+GitHub Pages updates the live site about a minute after each push. Bump `VERSION` in `sw.js` whenever you change files. Anyone with the site or app open then sees "A new version is ready" with an Update now button (it waits until their game ends). Add a one-line note for the new version in `NOTES` at the top of `js/update.js` and people see it once after updating.
 
 ### Files
 
@@ -89,6 +140,10 @@ GitHub Pages updates the live site about a minute after each push. Bump `VERSION
 | `js/engine.js` | Chess rules and search engine (alpha-beta, runs in a Web Worker) |
 | `js/vision.js` | Finds the board in an image and recognises pieces |
 | `js/app.js` | Board, coach, drills, screenshot, live screen and game review |
+| `js/account.js` | Log in, sign up and syncing progress (Firebase) |
+| `js/update.js` | Shows "new version ready" and what's new after an update |
+| `js/friends.js` | Usernames, friends, challenges and live games |
+| `firestore.rules` | Database rules to paste into Firebase |
 | `js/data.js` | Piece images and piece-shape templates |
 | `sw.js`, `manifest.webmanifest`, `icon-*.png` | Installable app and offline support |
 | `tests/engine.test.js` | Engine tests |

@@ -1,7 +1,7 @@
 // Offline support: keeps the app's files so it opens without internet.
 // Bump VERSION whenever you change any file, so installed copies update.
-const VERSION = 'chess-coach-v11';
-const FILES = ['./', 'index.html', 'css/style.css', 'js/engine.js', 'js/vision.js', 'js/data.js', 'js/app.js', 'js/account.js', 'js/firebase-config.js', 'login.html',
+const VERSION = 'chess-coach-v13';
+const FILES = ['./', 'index.html', 'css/style.css', 'js/engine.js', 'js/vision.js', 'js/data.js', 'js/app.js', 'js/update.js', 'js/account.js', 'js/friends.js', 'js/firebase-config.js', 'login.html',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

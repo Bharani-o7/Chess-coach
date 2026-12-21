@@ -105,7 +105,7 @@ function restore(d) {
     Object.assign(S, d);
   }
   S.level = Math.max(0, Math.min(LEVELS.length - 1, S.level | 0));
-  if (S.mode === 'review') S.mode = 'free';
+  if (S.mode === 'review' || S.mode === 'online') S.mode = 'free';
   try { rebuild(); } catch (e) { S.start = E.START; S.moves = []; rebuild(); }
 }
 
@@ -185,7 +185,10 @@ function resetJobs() {
 
 // ================= game flow =================
 // While you play the computer the coach stays quiet; it teaches after the game.
-function quietGame() { return S.mode === 'play' && !S.ended && !pos.status(); }
+function quietGame() { return (S.mode === 'play' && !S.ended && !pos.status()) || (S.mode === 'online' && !!ON.game && ON.game.status !== 'over'); }
+// ---- online game against a friend (network side lives in js/friends.js) ----
+const ON = { id: null, game: null };
+const onlineOver = () => S.mode === 'online' && (!ON.game || ON.game.status === 'over');
 function computerSide() {
   if (S.mode === 'play' || S.mode === 'drill') return S.user ^ 1;
   return -1;
@@ -213,7 +216,7 @@ function afterChange() {
   // analyse the position (also gives feedback on the move just played)
   if (!st) ensureAnalysis();
   else if (S.moves.length) cache.set(key(), { score: st === 'checkmate' ? -E.MATE : 0, best: '', pv: [], over: st });
-  if (S.mode === 'play' && (st || S.ended) && S.moves.length) startPostReview();
+  if (((S.mode === 'play' && (st || S.ended)) || (S.mode === 'online' && ON.game && ON.game.status === 'over')) && S.moves.length) startPostReview();
   if (!st && !S.ended && pos.side === computerSide()) {
     thinking = true; renderCoach();
     const g = gen, k = key();
@@ -228,7 +231,50 @@ function afterChange() {
   const k0 = key();
 }
 function doMove(m) {
-  S.moves.push(pos.uci(m)); pos.make(m); afterChange();
+  clockMove(pos.side, S.moves.length);
+  S.moves.push(pos.uci(m)); pos.make(m);
+  if (S.mode === 'online' && ON.game) {
+    const st = pos.status();
+    const patch = { moves: S.moves.slice(), turn: pos.side ? 'b' : 'w', drawOffer: null };
+    if (CLK.tc) Object.assign(patch, { clock: { w: CLK.w, b: CLK.b }, lastMoveAt: CLK.last });
+    if (st) Object.assign(patch, { status: 'over', result: st === 'checkmate' ? (pos.side ? '1-0' : '0-1') : '1/2-1/2', reason: st });
+    Object.assign(ON.game, patch);
+    window.CCOnline?.update(ON.id, patch).catch(e => { onlineMsg('Couldn\u2019t send your move: ' + (e.code || e.message)); });
+  }
+  afterChange();
+}
+function onlineMsg(t) { ON.msg = t; renderCoach(); }
+function openOnline(id, game, uid) {
+  rvStop(); resetJobs(); editing = null; showEditor(false);
+  ON.id = id; ON.game = game; ON.uid = uid; ON.msg = '';
+  S.mode = 'online'; S.drill = null; S.demo = null; S.ended = false; postKey = ''; $('postgame').innerHTML = '';
+  S.user = game.white === uid ? 0 : 1; S.flip = S.user === 1; S.start = game.start; S.moves = (game.moves || []).slice();
+  document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', 'false'));
+  $('playopts').hidden = true;
+  clockFromGame(game);
+  rebuild(); setTab('play'); afterChange();
+  boardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function clockFromGame(g) {
+  if (!g.tc) { CLK.tc = null; return; }
+  CLK.tc = g.tc; CLK.w = g.clock ? g.clock.w : g.tc.base; CLK.b = g.clock ? g.clock.b : g.tc.base; CLK.last = g.lastMoveAt || 0;
+}
+// a newer copy of the game arrived from the server
+function onlineUpdate(id, game) {
+  if (S.mode !== 'online' || id !== ON.id) return;
+  const mine = S.moves.join(' '), theirs = (game.moves || []).join(' ');
+  const wasOver = ON.game && ON.game.status === 'over';
+  ON.game = game; clockFromGame(game);
+  if (game.status === 'over' && !wasOver && theirs === mine) { afterChange(); return; }
+  if (theirs !== mine) {
+    if (theirs.startsWith(mine) && game.moves.length === S.moves.length + 1) {
+      const m = pos.fromUci(game.moves[game.moves.length - 1]);
+      if (!m) { onlineMsg('Your friend\u2019s move isn\u2019t legal here. Reload the game.'); return; }
+      S.moves.push(game.moves[game.moves.length - 1]); pos.make(m);
+    } else { S.moves = game.moves.slice(); rebuild(); }
+    afterChange(); return;
+  }
+  renderCoach(); renderBoard();
 }
 
 // ================= board =================
@@ -386,6 +432,7 @@ boardEl.addEventListener('click', e => {
   if (S.mode === 'demo' || S.mode === 'review' || pendingPromo) return;
   if (pos.status()) return;
   if (thinking || pos.side === computerSide() || (S.mode === 'play' && S.ended)) return;
+  if (S.mode === 'online' && (!ON.game || ON.game.status !== 'active' || pos.side !== S.user)) return;
   const mv = legalTargets.filter(m => E.mTo(m) === s);
   if (selected >= 0 && mv.length) {
     if (mv.length > 1) { askPromo(mv); return; }
@@ -410,7 +457,7 @@ $('promo').addEventListener('click', e => {
 
 // ================= coach panel =================
 function showSuggestion() {
-  if (S.mode === 'demo' || S.mode === 'review') return false;
+  if (S.mode === 'demo' || S.mode === 'review' || S.mode === 'online') return false;
   if (S.mode === 'play') return false;
   if (pos.side === computerSide()) return false;
   if (S.mode === 'live') return true;
@@ -467,6 +514,7 @@ function feedbackFor(n) {
   return { san, label, tone, text, why, reply, side: p.side };
 }
 function renderCoach() {
+  $('undo').disabled = $('new').disabled = S.mode === 'online';
   const out = [];
   const st = pos.status();
   const a = cache.get(key());
@@ -476,10 +524,11 @@ function renderCoach() {
   if (editing) status = 'Fix any wrong squares, then analyse.';
   else if (S.mode === 'demo') status = '';
   else if (S.mode === 'review') status = 'Replaying your game';
+  else if (S.mode === 'online') status = !ON.game ? '' : ON.game.status === 'invited' ? 'Waiting for your friend to accept\u2026' : ON.game.status === 'over' ? onlineResultText() : pos.side === S.user ? `Your move (${sideName}).` : `${esc(oppName())} is thinking\u2026`;
   else if (st === 'checkmate') status = `Checkmate. ${pos.side ? 'White' : 'Black'} wins.`;
   else if (st === 'stalemate') status = 'Stalemate: the side to move has no legal move but isn\u2019t in check. It\u2019s a draw.';
   else if (st) status = 'Draw (' + ({ insufficient: 'not enough material to mate', fifty: '50-move rule', repetition: 'threefold repetition' }[st]) + ').';
-  else if (S.mode === 'play' && S.ended) status = 'Game over. You stopped the game.';
+  else if (S.mode === 'play' && S.ended) status = S.timeout != null ? (S.timeout === S.user ? 'Game over. You ran out of time.' : 'You win: the computer ran out of time.') : 'Game over. You stopped the game.';
   else if (thinking || pos.side === computerSide()) status = 'The computer is thinking\u2026';
   else if (S.mode === 'free') status = `${sideName} to move.`;
   else if (S.mode === 'live') status = pos.side === S.user ? `Your move (${sideName}).` : `${sideName} to move. If it\u2019s really your turn, tap \u201cSwitch whose turn it is\u201d.`;
@@ -490,6 +539,7 @@ function renderCoach() {
   $('rvbar').hidden = S.mode !== 'review';
   document.body.classList.toggle('reviewing', S.mode === 'review');
   if (S.mode === 'review') { renderRV(); return; }
+  if (S.mode === 'online') { renderOnline(); return; }
   if (editing) { $('coach').innerHTML = ''; return; }
 
   $('hintsrow').hidden = S.mode !== 'free';
@@ -612,12 +662,14 @@ function renderMoves() {
 
 // ================= controls =================
 function newGame(start = E.START) {
-  rvStop();
+  rvStop(); ON.id = null; ON.game = null; S.timeout = null;
+  clockReset(S.mode === 'play' ? tcGet('play') : null);
   resetJobs(); editing = null; S.fromShot = false; S.ended = false; postKey = ''; $('postgame').innerHTML = ''; S.start = start; S.moves = []; S.demo = null; rebuild();
   if (S.mode === 'play') S.flip = S.user === 1;
   showEditor(false); afterChange();
 }
 $('undo').addEventListener('click', () => {
+  if (S.mode === 'online') return; // no take-backs against friends
   if (S.mode === 'demo') { demoGo(S.demoStep - 1); return; }
   if (!S.moves.length) return;
   resetJobs();
@@ -631,6 +683,7 @@ $('undo').addEventListener('click', () => {
 });
 $('flip').addEventListener('click', () => { S.flip = !S.flip; save(); renderBoard(); });
 $('new').addEventListener('click', () => {
+  if (S.mode === 'online') return;
   if (S.mode === 'drill' && S.drill) startDrill(S.drill);
   else if (S.mode === 'demo') demoGo(0);
   else newGame(S.mode === 'free' && S.start !== E.START ? S.start : E.START);
@@ -1304,6 +1357,109 @@ $('coach').addEventListener('click', e => {
   else if (a === 'exit') { setMode('play'); }
   else if (a === 'again') { setMode('play'); }
 });
+function oppName() { const g = ON.game; return g ? (S.user ? g.whiteName : g.blackName) || 'Your friend' : ''; }
+function onlineResultText() {
+  const g = ON.game; if (!g) return '';
+  const youWin = (g.result === '1-0' && S.user === 0) || (g.result === '0-1' && S.user === 1);
+  const why = { time: 'on time', checkmate: 'by checkmate', resign: 'by resignation', stalemate: 'stalemate', insufficient: 'not enough material', fifty: '50-move rule', repetition: 'repetition', agreed: 'agreed' }[g.reason] || '';
+  if (g.result === '1/2-1/2') return `Draw (${why || 'agreed'}).`;
+  if (g.reason === 'declined') return 'Your friend declined the game.';
+  return `${youWin ? 'You won' : 'You lost'} ${why}.`;
+}
+function renderOnline() {
+  const g = ON.game; if (!g) { $('coach').innerHTML = ''; return; }
+  const me = S.user ? 'Black' : 'White', them = oppName();
+  const draw = g.drawOffer && g.status === 'active' ? (g.drawOffer === ON.uid ? '<p class="muted">You offered a draw.</p>' : `<p><b>${esc(them)}</b> offers a draw.</p><div class="row"><button type="button" data-on="acceptdraw" class="primary">Accept draw</button><button type="button" data-on="declinedraw">Keep playing</button></div>`) : '';
+  let body;
+  if (g.status === 'invited') body = `<p>Challenge sent to <b>${esc(them)}</b>. The game starts when they accept.</p><button type="button" data-on="cancel">Cancel challenge</button>`;
+  else if (g.status === 'active') body = `${draw}<p class="small muted">No coach hints in games against friends. You get the full review when the game ends.</p><div class="row"><button type="button" data-on="draw"${g.drawOffer ? ' disabled' : ''}>Offer draw</button><button type="button" data-on="resign">Resign</button></div>`;
+  else body = `<p>${esc(onlineResultText())}</p><p class="small muted">The coach is going through the game below.</p>`;
+  $('coach').innerHTML = `<section class="card onl"><div class="onlhead"><span class="lbl">Online game</span><span class="small muted">You are ${me}</span></div><h3>vs ${esc(them)}</h3>${ON.msg ? `<p class="warn">${esc(ON.msg)}</p>` : ''}${body}</section>`;
+}
+$('coach').addEventListener('click', async e => {
+  const b = e.target.closest('[data-on]'); if (!b || S.mode !== 'online' || !ON.game) return;
+  const a = b.dataset.on, O = window.CCOnline; if (!O) return;
+  try {
+    if (a === 'resign') {
+      if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to resign'; return; }
+      const patch = { status: 'over', result: S.user ? '1-0' : '0-1', reason: 'resign', drawOffer: null }; Object.assign(ON.game, patch); await O.update(ON.id, patch);
+    } else if (a === 'draw') { ON.game.drawOffer = ON.uid; await O.update(ON.id, { drawOffer: ON.uid }); }
+    else if (a === 'acceptdraw') { const patch = { status: 'over', result: '1/2-1/2', reason: 'agreed', drawOffer: null }; Object.assign(ON.game, patch); await O.update(ON.id, patch); }
+    else if (a === 'declinedraw') { ON.game.drawOffer = null; await O.update(ON.id, { drawOffer: null }); }
+    else if (a === 'cancel') { await O.remove(ON.id); ON.game = null; setMode('play'); return; }
+  } catch (err) { ON.msg = 'Couldn\u2019t reach the server: ' + (err.code || err.message); }
+  afterChange();
+});
+// ---- chess clocks ----
+const TCS = [['0', 'No clock'], ['1+0', '1 min'], ['3+0', '3 min'], ['3+2', '3 min + 2 s'], ['5+0', '5 min'], ['10+0', '10 min'], ['15+10', '15 min + 10 s'], ['30+0', '30 min'], ['custom', 'Custom\u2026']];
+function tcGet(which) { try { return JSON.parse(localStorage.getItem('cc-tc-' + which) || 'null'); } catch (e) { return null; } } // {base: ms, inc: ms} or null
+function tcSet(which, tc) { try { localStorage.setItem('cc-tc-' + which, JSON.stringify(tc)); } catch (e) {} }
+function tcKey(tc) { return !tc ? '0' : `${tc.base / 60000}+${tc.inc / 1000}`; }
+function tcLabel(tc) { return !tc ? 'No clock' : `${+(tc.base / 60000).toFixed(2)} min${tc.inc ? ` + ${tc.inc / 1000} s` : ''}`; }
+function renderTcPickers() {
+  document.querySelectorAll('.tcpick').forEach(el => {
+    const which = el.dataset.tc, tc = tcGet(which), k = tcKey(tc), known = TCS.some(([v]) => v === k);
+    el.innerHTML = `<label>${which === 'friends' ? 'Time for your challenges' : 'Clock'}<select class="tcsel">${TCS.map(([v, l]) => `<option value="${v}"${(known ? v === k : v === 'custom') ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="tccustom"${known ? ' hidden' : ''}><label>Minutes<input type="number" class="tcmin" min="0.5" max="180" step="0.5" value="${tc ? +(tc.base / 60000).toFixed(2) : 10}"></label><label>+ seconds a move<input type="number" class="tcinc" min="0" max="60" step="1" value="${tc ? tc.inc / 1000 : 0}"></label></div>`;
+  });
+}
+document.addEventListener('change', e => {
+  const el = e.target.closest('.tcpick'); if (!el) return;
+  const which = el.dataset.tc, sel = el.querySelector('.tcsel').value, cust = el.querySelector('.tccustom');
+  let tc;
+  if (sel === 'custom') {
+    cust.hidden = false;
+    const m = Math.max(0.5, Math.min(180, +el.querySelector('.tcmin').value || 10)), i = Math.max(0, Math.min(60, Math.round(+el.querySelector('.tcinc').value || 0)));
+    tc = { base: Math.round(m * 60000), inc: i * 1000 };
+  } else { cust.hidden = true; if (sel === '0') tc = null; else { const [m, i] = sel.split('+').map(Number); tc = { base: m * 60000, inc: i * 1000 }; } }
+  tcSet(which, tc);
+  if (which === 'play' && S.mode === 'play' && !S.moves.length) { clockReset(); renderClocks(); }
+});
+const CLK = { tc: null, w: 0, b: 0, last: 0 };
+function clockReset(tc = S.mode === 'play' ? tcGet('play') : null) { CLK.tc = tc; CLK.w = CLK.b = tc ? tc.base : 0; CLK.last = 0; }
+// time spent on the move just made by `side`; clocks start after White's first move
+function clockMove(side, nMovesBefore) {
+  if (!CLK.tc) return;
+  const now = Date.now();
+  if (nMovesBefore >= 1 && CLK.last) { const k = side ? 'b' : 'w'; CLK[k] = Math.max(0, CLK[k] - (now - CLK.last)) + CLK.tc.inc; }
+  CLK.last = now;
+}
+function clockLeft(side) {
+  if (!CLK.tc) return 0;
+  const k = side ? 'b' : 'w';
+  const running = CLK.last && S.moves.length >= 1 && pos.side === side && !clockStopped();
+  return running ? CLK[k] - (Date.now() - CLK.last) : CLK[k];
+}
+function clockStopped() { return pos.status() || (S.mode === 'play' && S.ended) || (S.mode === 'online' && (!ON.game || ON.game.status !== 'active')); }
+function fmtClock(ms) { ms = Math.max(0, ms); const t = Math.ceil(ms / 100) / 10; if (t < 10) return t.toFixed(1); const m = Math.floor(t / 60), s2 = Math.floor(t % 60); return `${m}:${String(s2).padStart(2, '0')}`; }
+function renderClocks() {
+  const on = !!CLK.tc && (S.mode === 'play' || S.mode === 'online');
+  $('clocktop').hidden = $('clockbot').hidden = !on;
+  if (!on) return;
+  const bottom = S.flip ? 1 : 0;
+  const names = S.mode === 'online' && ON.game ? [ON.game.whiteName, ON.game.blackName] : [S.user === 0 ? 'You' : 'Computer', S.user === 1 ? 'You' : 'Computer'];
+  for (const [el, side] of [[$('clockbot'), bottom], [$('clocktop'), bottom ^ 1]]) {
+    const left = clockLeft(side);
+    el.querySelector('.cname').textContent = `${names[side] || ''} \u00b7 ${side ? 'Black' : 'White'}`;
+    el.querySelector('.ctime').textContent = fmtClock(left);
+    el.classList.toggle('run', !clockStopped() && pos.side === side && S.moves.length >= 1);
+    el.classList.toggle('low', left < 20000);
+  }
+}
+setInterval(() => {
+  if (!CLK.tc || clockStopped() || S.moves.length < 1) { renderClocks(); return; }
+  const side = pos.side, left = clockLeft(side);
+  if (left <= 0) {
+    // flag fall: the side to move loses on time
+    CLK[side ? 'b' : 'w'] = 0; CLK.last = Date.now();
+    if (S.mode === 'play') { S.ended = true; S.timeout = side; resetJobs(); afterChange(); }
+    else if (S.mode === 'online' && ON.game && ON.game.status === 'active') {
+      const patch = { status: 'over', result: side ? '1-0' : '0-1', reason: 'time', drawOffer: null, clock: { w: CLK.w, b: CLK.b } };
+      Object.assign(ON.game, patch); window.CCOnline?.update(ON.id, patch).catch(() => {}); afterChange();
+    }
+  }
+  renderClocks();
+}, 200);
 function postIntro(r) {
   return `<section class="card sug"><span class="lbl">After the game</span><h3>${esc(r.result || 'Game finished')}</h3><p>Here is how you played and what to take from this game.</p></section>`;
 }
@@ -1341,7 +1497,9 @@ function startPostReview() {
     if (n > moves.length) {
       review.running = false;
       const r = summarise(start, moves, color);
-      if (!r.result && S.ended) r.result = 'You stopped the game';
+      if (S.mode === 'online' && ON.game) r.result = onlineResultText().replace(/\.$/, '');
+      else if (S.timeout != null) r.result = S.timeout === S.user ? 'Lost on time' : 'Won on time';
+      else if (!r.result && S.ended) r.result = 'You stopped the game';
       review.result = r; saveReview(r); renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); return;
     }
     const kk = rKey(start, moves, n);
@@ -1394,10 +1552,10 @@ function start(d) {
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === S.mode)));
   document.querySelectorAll('[data-color]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.color === S.user)));
   $('playopts').hidden = S.mode !== 'play';
-  renderLibrary(); renderCal(); setTab(S.tab || 'play');
+  renderLibrary(); renderCal(); renderTcPickers(); clockReset(S.mode === 'play' && !S.moves.length ? tcGet('play') : null); setTab(S.tab || 'play');
   if (S.mode === 'demo' && S.demo) demoGo(S.demoStep || 0); else afterChange();
   window.claude?.hot?.snapshot?.(() => save());
 }
 if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? {});
-window.__cc = { applyLiveBoard, live, S, E, V, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
+window.__cc = { quietGame, tcGet, openOnline, onlineUpdate, get onlineId() { return S.mode === 'online' ? ON.id : null; }, applyLiveBoard, live, S, E, V, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
 }

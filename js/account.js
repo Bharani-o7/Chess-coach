@@ -92,7 +92,10 @@ const api = {
   async google() { return (await fb.auth.signInWithPopup(fb.au, new fb.auth.GoogleAuthProvider())).user; },
   async reset(email) { await fb.auth.sendPasswordResetEmail(fb.au, email); },
   async logOut() { await Promise.race([push(true), new Promise(r => setTimeout(r, 3000))]); await fb.auth.signOut(fb.au); },
-  nice
+  nice,
+  // for js/friends.js
+  fs: () => fb && fb.fs,
+  db: () => fb && fb.db
 };
 window.CCAccount = api;
 
