@@ -1,58 +1,69 @@
 # Chess coach
 
-A chess coach that runs entirely in your browser, with no server and no install.
+**Open the app: https://bharani-o7.github.io/Chess-coach/**
 
-- **Coach:** play the computer (4 levels) or enter a game move by move. It shows the best move as an arrow, explains why in plain words, grades your moves, warns about threats and spots forced checkmates.
-- **Think it through:** under each suggestion, see the coach reason like a strong player: what the opponent wants, every check and capture with a verdict, the top 3 candidate moves with lines, and the decision.
-- **Screenshot:** upload, drop or paste (Ctrl+V) a screenshot. It finds the board, reads the pieces and gives you the next move. Tap a square to fix any misread piece.
-- **Live screen share:** share the window or tab with your game. It reads the board about once a second and updates the suggestion whenever it's your turn. This needs Chrome or Edge on a computer.
-- **Checkmates:** 14 mate patterns grouped by number of steps (1, 2, 3+), each with written steps, a "watch the steps" replay and a practice mode; 6 opening traps; endgame drills (K+Q, K+R, two rooks).
-- **My games:** paste a PGN (or review the game on the board) to get accuracy, best/mistake/blunder counts and key moments. Across games it builds a profile of the mistakes you repeat, where they happen, and what to practise.
+A chess coach that runs in your browser. It suggests the best move, explains it in plain words, and shows you the way to checkmate. Nothing to download, and it works offline once installed.
 
-## Run it
+## Install it as an app
 
-**Quickest:** double-click `index.html` to open it in Chrome or Edge.
+1. Open **https://bharani-o7.github.io/Chess-coach/** in Chrome or Edge.
+2. Click **Install app** at the top of the page, or the install icon at the right end of the address bar.
+3. It gets its own window and a Start menu and taskbar icon. Open it like any other program, even without internet.
 
-**VS Code:**
-1. Open this folder in VS Code.
-2. Install the recommended **Live Server** extension when prompted.
-3. Right-click `index.html` and choose **Open with Live Server**.
+On a phone: open the link, then use **Add to Home screen** from the browser menu.
 
-**Terminal** (Node.js 18 or newer):
+## What it does
+
+- **Coach:** play the computer at 4 levels, or enter a game move by move. It draws the best move as an arrow, explains why, grades your moves (Best, Mistake, Blunder...), warns about threats and spots forced checkmates.
+- **Think it through:** see the coach reason like a strong player: what your opponent wants, every check and capture with a verdict, the top 3 candidate moves with their lines, and the final decision.
+- **Screenshot:** upload, drop or paste (Ctrl+V) a screenshot. It finds the board, reads the pieces and gives you the next move. Tap any square to fix a misread piece. Paste one screenshot of a starting position once, and it learns your site's piece style.
+- **Live screen share:** share the tab or window with your game. It reads the board about once a second and updates the suggestion whenever it's your turn (Chrome or Edge on a computer).
+- **Checkmates:** 14 mate patterns grouped by number of steps (1, 2, 3+). Each has written steps, a "Watch the steps" replay and a practice mode. Also 6 opening traps and endgame drills (K+Q, K+R, two rooks).
+- **My games:** paste a game (PGN from chess.com or lichess) for your accuracy, mistake counts and key moments. Across games it builds a profile of the mistakes you repeat and what to practise.
+
+## How strong is it?
+
+- Rules: passes 505 standard move-generation checks (castling, en passant, promotion, pins).
+- Tactics: solves 270 of the 300 "Win at Chess" puzzles at 1 second per move.
+- Checkmates: solves all 14 patterns and always converts king+queen and king+rook vs king.
+
+---
+
+## For developers
+
+### Run it on your computer
+
+- **Quickest:** double-click `index.html` (install and offline mode need the hosted link, or a local server).
+- **VS Code:** install the recommended **Live Server** extension, right-click `index.html` and choose **Open with Live Server**.
+- **Terminal** (Node.js 18+):
+  ```
+  npm start    # serves on http://localhost:5173
+  npm test     # checks move generation and mate finding
+  ```
+
+### Publish a change
+
 ```
-npm start        # serves on http://localhost:5173
-npm test         # checks move generation and mate finding
-```
-
-## Put it on GitHub
-
-```
-git init
 git add .
-git commit -m "Chess coach"
-git branch -M main
-git remote add origin https://github.com/<your-username>/chess-coach.git
-git push -u origin main
+git commit -m "Describe your change"
+git push
 ```
 
-To get a public link, turn on GitHub Pages: open the repository's **Settings**, go to **Pages**, choose **Deploy from a branch**, pick `main` and `/ (root)`, then save. Screen sharing works there too, because Pages uses https.
+GitHub Pages updates the live site about a minute after each push. Bump `VERSION` in `sw.js` whenever you change files, so installed copies pick up the update.
 
-## Better screenshot reading
-
-The reader knows several common piece styles. For your site's exact pieces, go to the Screenshot tab and use **Teach it your board style** with a screenshot of the starting position. Any screenshot of a starting position also teaches it automatically. The learned style is kept in your browser.
-
-## Files
+### Files
 
 | File | What it does |
 | --- | --- |
 | `index.html` | Page layout |
 | `css/style.css` | Styles |
-| `js/engine.js` | Chess rules and search engine (alpha-beta, works in a Web Worker) |
+| `js/engine.js` | Chess rules and search engine (alpha-beta, runs in a Web Worker) |
 | `js/vision.js` | Finds the board in an image and recognises pieces |
-| `js/app.js` | Board, coach panel, drills, screenshot and live screen modes |
+| `js/app.js` | Board, coach, drills, screenshot, live screen and game review |
 | `js/data.js` | Piece images and piece-shape templates |
+| `sw.js`, `manifest.webmanifest`, `icon-*.png` | Installable app and offline support |
 | `tests/engine.test.js` | Engine tests |
 
-## Credits
+### Credits
 
 Piece artwork: cburnett set by Colin M.L. Burnett (GPLv2+). Shape templates are derived from the cburnett, merida, staunty, california and maestro sets from the lichess project. Some of these are licensed CC BY-NC-SA, so keep this project non-commercial.

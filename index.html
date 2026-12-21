@@ -8,10 +8,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1c1512">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 </head>
 <body>
 <header>
-  <h1>Chess coach</h1>
+  <div class="toprow"><h1>Chess coach</h1><button type="button" id="install" class="primary" hidden>Install app</button></div>
   <p>Play, ask for the best move, or upload a screenshot of your game. The coach explains every idea in plain words and shows you the way to checkmate.</p>
 </header>
 <main>
@@ -193,5 +197,15 @@ document.getElementById('piecetable').innerHTML = [
 ].map(([k, n, t]) => `<tr><td><img alt="" src="${PIECES[k]}"></td><td><strong>${n}</strong><br>${t}</td></tr>`).join('');
 </script>
 <script src="js/app.js"></script>
+<script>
+// Installable app: offline support and an "Install app" button
+if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+{
+  let deferred = null; const btn = document.getElementById('install');
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; btn.hidden = false; });
+  btn.addEventListener('click', async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; btn.hidden = true; });
+  addEventListener('appinstalled', () => { btn.hidden = true; });
+}
+</script>
 </body>
 </html>
