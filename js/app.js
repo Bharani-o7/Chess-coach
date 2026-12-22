@@ -285,6 +285,7 @@ function afterChange() {
   // analyse the position (also gives feedback on the move just played)
   if (!st) ensureAnalysis();
   else if (S.moves.length) cache.set(key(), { score: st === 'checkmate' ? -E.MATE : 0, best: '', pv: [], over: st });
+  if (S.mode === 'live' && st === 'checkmate') saveLiveGame(); // save and learn from a shared game as soon as it ends
   if (((S.mode === 'play' && (st || S.ended)) || (S.mode === 'online' && ON.game && ON.game.status === 'over')) && S.moves.length) startPostReview();
   if (S.mode === 'drill' && !S.ended && drillPromoted()) { S.ended = true; save(); renderCoach(); }
   if (!st && !S.ended && pos.side === computerSide()) {
@@ -292,6 +293,10 @@ function afterChange() {
     const g = gen, k = key();
     const play = () => {
       const lvl = S.mode === 'drill' ? DRILL_LEVEL : S.botStyle ? S.botStyle : LEVELS[Math.min(S.level, LEVELS.length - 1)];
+      // never miss a quick checkmate, the way people finish games: Medium and Hard (and bots) always take mate in 1 to 3, Easy takes mate in 1 and half of its mates in 2
+      { const a = cache.get(k), mi = a && a.best ? E.mateIn(a.score) : 0;
+        const reach = S.mode === 'play' && !S.botStyle && S.level === 0 ? (Math.random() < 0.5 ? 2 : 1) : S.mode === 'play' && !S.botStyle && S.level === 1 ? 3 : 99;
+        if (mi > 0 && mi <= reach) { setTimeout(() => { if (g === gen) apply(a.best); }, 350); return; } }
       if (S.mode === 'play' && !S.botStyle && S.level < 2) {
         // play like real people in the opening, using everyone's games
         const d = poolFor(pos, S.moves.length);
@@ -1103,7 +1108,9 @@ function liveTick() {
 // ---- screen-shared games go to your history too (reviewed on a second engine so watching isn't slowed) ----
 let bgWorker = null; const bgQueue = []; let bgBusy = false, bgId = 0;
 function saveLiveGame() {
-  if (S.mode !== 'live' || S.moves.length < 10) return;
+  if (S.mode !== 'live' || S.moves.length < 4) return;
+  // short games count too when they really end in checkmate (like a 2-move Fool's mate)
+  if (S.moves.length < 10) { const q = new E.Pos(S.start); for (const u of S.moves) q.make(q.fromUci(u)); if (q.status() !== 'checkmate') return; }
   const k = S.start + '|' + S.moves.join(' ');
   if (live.savedKey === k) return; live.savedKey = k;
   const p = new E.Pos(S.start); for (const u of S.moves) p.make(p.fromUci(u));
@@ -1339,6 +1346,8 @@ function startReview(start, moves, color, meta, done) {
   analyseLine(start, moves, () => {
     const r = summarise(start, moves, color); r.kind = 'pasted'; if (meta) Object.assign(r, meta, { result: meta.result || r.result }); review.result = r; saveReview(r);
     renderReview(r); renderPatterns(); renderPuzzleLists();
+    // pasted games are real games between people: both sides teach the shared move pool (imports do this in their own callback)
+    if (!meta) { try { window.CCPool?.contribute(start, moves, E, { winner: resultWinner(r.result, color) }); } catch (e) {} }
     if (done) done(r);
   });
   return true;
@@ -1832,7 +1841,7 @@ function reviewImport(i, then) {
   const site = g.id[0] === 'c' ? 'Chess.com' : 'Lichess';
   const ok = startReview(pg.start, pg.moves, g.color, { kind: 'import', opp: `${g.opp} (${site})`, result: g.result, tc: g.tc }, () => {
     const d = impDone(); d[g.id] = Date.now(); try { localStorage.setItem('cc-imported', JSON.stringify(d)); } catch (e) {}
-    try { window.CCPool?.contribute(pg.start, pg.moves, E, { onlySide: g.color, winner: resultWinner(g.result, g.color) }); } catch (e) {}
+    try { window.CCPool?.contribute(pg.start, pg.moves, E, { winner: resultWinner(g.result, g.color) }); } catch (e) {}
     renderImports(); if (then) then();
   });
   if (!ok) $('impmsg').textContent = 'The coach is still busy with another review. Try again in a moment.';
@@ -1866,7 +1875,7 @@ const sanClean = s => String(s || '').replace(/[+#!?]/g, '');
 function myPuzzles() {
   const out = [], seen = new Set();
   for (const g of loadReviews()) {
-    if (!g.moves || !g.items || g.kind === 'pasted') continue;
+    if (!g.moves || !g.items) continue;
     for (const c of g.items) {
       if (!c.best || !c.uci || c.best === c.uci || !['Mistake', 'Blunder', 'Missed mate'].includes(c.label)) continue;
       const p = new E.Pos(g.start); let ok = true;
@@ -2076,7 +2085,7 @@ function sansOf(start, moves, n) { const p = new E.Pos(start); const out = []; f
 function openingName(sans) { const s = sans.join(' '); let best = null; for (const [line, name] of OPENINGS) if ((s + ' ').startsWith(line + ' ') && (!best || line.length > best[0].length)) best = [line, name]; return best ? best[1] : 'Unusual opening'; }
 function lineText(start, moves) { const p = new E.Pos(start); const parts = []; for (const u of moves) { const m = p.fromUci(u); if (!m) break; parts.push((p.side === 0 ? p.full + '.' : (parts.length ? '' : p.full + '\u2026')) + p.san(m)); p.make(m); } return parts.join(' '); }
 function openingStats() {
-  const games = loadReviews().filter(g => g.moves && g.kind !== 'pasted' && g.start === E.START);
+  const games = loadReviews().filter(g => g.moves && g.start === E.START);
   const rep = {}, wrong = {};
   for (const g of games) {
     const sans = sansOf(g.start, g.moves, 16), name = openingName(sans), k = (g.color ? 'b' : 'w') + '|' + name;
@@ -2215,5 +2224,5 @@ function openReplayFromHash() {
 }
 openReplayFromHash(); addEventListener('hashchange', openReplayFromHash);
 addEventListener('cc-synced', () => { if (/^#replay=/.test(location.hash)) openReplayFromHash(); });
-window.__cc = { watchStart, watchUpdate, get watchId() { return S.mode === 'watch' ? WT.id : null; }, startBot, botProfile, botAbout, renderPuzzleLists, dailyPuzzle, startPuzzle, get PZ() { return PZ; }, quietGame, tcGet, openOnline, onlineUpdate, get onlineId() { return S.mode === 'online' ? ON.id : null; }, applyLiveBoard, live, S, E, V, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
+window.__cc = { newGame, watchStart, watchUpdate, get watchId() { return S.mode === 'watch' ? WT.id : null; }, startBot, botProfile, botAbout, renderPuzzleLists, dailyPuzzle, startPuzzle, get PZ() { return PZ; }, quietGame, tcGet, openOnline, onlineUpdate, get onlineId() { return S.mode === 'online' ? ON.id : null; }, applyLiveBoard, live, S, E, V, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
 }

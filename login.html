@@ -70,6 +70,7 @@
       <button type="button" data-hf="all" aria-pressed="true">All</button>
       <button type="button" data-hf="computer" aria-pressed="false">Computer</button>
       <button type="button" data-hf="friend" aria-pressed="false">Friends</button>
+      <button type="button" data-hf="import" aria-pressed="false">&#127760; Chess.com / Lichess</button>
       <button type="button" data-hf="saved" aria-pressed="false">&#9733; Starred</button>
     </div>
     <div id="histsum" class="histsum"></div>
@@ -228,16 +229,16 @@ const escH = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<':
 function outcome(res) { const r = (res || '').toLowerCase(); return /won|you win/.test(r) ? 'win' : /lost|you lose/.test(r) ? 'loss' : /draw|stalemate/.test(r) ? 'draw' : ''; }
 function renderHistory() {
   const all = window.CCHistory ? window.CCHistory.load() : [];
-  const kindOf = g => g.kind || 'computer';
-  const games = all.filter(g => kindOf(g) !== 'pasted' && (hf === 'all' || (hf === 'saved' ? g.saved : kindOf(g) === hf)));
+  const kindOf = g => g.kind === 'pasted' ? 'import' : g.kind || 'computer';
+  const games = all.filter(g => (hf === 'all' || (hf === 'saved' ? g.saved : kindOf(g) === hf)));
   const w = games.filter(g => outcome(g.result) === 'win').length, l = games.filter(g => outcome(g.result) === 'loss').length, d = games.filter(g => outcome(g.result) === 'draw').length;
   const acc = games.length ? Math.round(games.reduce((a, g) => a + (g.accuracy || 0), 0) / games.length) : 0;
   $('histsum').innerHTML = games.length ? `<div><b>${games.length}</b><span>games</span></div><div><b>${w} / ${d} / ${l}</b><span>won / drawn / lost</span></div><div><b>${acc}%</b><span>average accuracy</span></div>` : '';
-  renderProgress(all.filter(g => kindOf(g) !== 'pasted' && (hf === 'all' || (hf === 'saved' ? g.saved : kindOf(g) === hf))));
+  renderProgress(all.filter(g => (hf === 'all' || (hf === 'saved' ? g.saved : kindOf(g) === hf))));
   const shown = showAll ? games : games.slice(0, 10);
   $('histlist').innerHTML = games.length ? shown.map(g => {
     const o = outcome(g.result), kind = kindOf(g);
-    const who = (kind === 'screen' ? 'Read my game' : g.opp) || (kind === 'friend' ? 'A friend' : g.kind ? 'Computer' : 'Earlier game');
+    const who = (kind === 'screen' ? 'Read my game' : g.opp) || (kind === 'import' ? 'Pasted game' : '') || (kind === 'friend' ? 'A friend' : g.kind ? 'Computer' : 'Earlier game');
     const when = g.ts ? new Date(g.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : (g.date || '');
     const can = g.moves && g.moves.length && g.items && g.items.length && g.items[0].uci;
     const body = `<span class="hres ${o}">${o === 'win' ? 'W' : o === 'loss' ? 'L' : o === 'draw' ? '½' : '·'}</span>

@@ -87,8 +87,8 @@
   const LEVELS = [[0, 'Pawn', '\u265F'], [800, 'Knight', '\u265E'], [1100, 'Bishop', '\u265D'], [1400, 'Rook', '\u265C'], [1700, 'Queen', '\u265B'], [2000, 'King', '\u265A']];
   const won = g => /won|you win/i.test(g.result || ''), lost = g => /lost|you lose/i.test(g.result || '');
   function rating(games) {
-    // Coach rating: from your accuracy and results in your last 20 games (computer and friends)
-    const list = games.filter(g => g.kind !== 'pasted' && typeof g.accuracy === 'number').slice(0, 20);
+    // Coach rating: from your accuracy and results in your last 20 reviewed games (computer, friends, shared and imported)
+    const list = games.filter(g => typeof g.accuracy === 'number').slice(0, 20);
     if (list.length < 3) return null; // need a few games first
     let wsum = 0, acc = 0; list.forEach((g, i) => { const w = 1 - i / 40; wsum += w; acc += g.accuracy * w; }); acc /= wsum;
     const decided = list.filter(g => won(g) || lost(g)), wr = decided.length ? decided.filter(won).length / decided.length : 0.5;
@@ -130,13 +130,13 @@
     } catch (e) { return false; }
   }
   function progress() {
-    const games = load().filter(g => g.kind !== 'pasted');
+    const games = load();
     const st = window.CCStreak ? window.CCStreak.get() : { cur: 0, best: 0 };
     const pz = J('cc-pz'), dl = J('cc-daily'), dr = J('cc-drills');
     const r = rating(games);
     const c = {
       games: games.length, rating: r || 0,
-      winsComp: games.filter(g => g.kind !== 'friend' && won(g)).length,
+      winsComp: games.filter(g => (!g.kind || g.kind === 'computer') && won(g)).length,
       winsHard: games.filter(g => /Hard/.test(g.opp || '') && won(g)).length,
       winsFriend: games.filter(g => g.kind === 'friend' && won(g)).length,
       mates: games.filter(g => /checkmate/i.test(g.result || '') && won(g)).length,

@@ -2,7 +2,8 @@
 // Games are added anonymously (only the position and the move, no names or ids) so the coach can
 // show "what people usually play here" and predict a human opponent's next move.
 // Players can turn this off on their profile (localStorage cc-pool-off).
-const MAX_PLY = 24;
+const MAX_PLY = 30;
+const FINISH = 8; // a game that ends in checkmate also teaches its last moves, so the coach learns how people finish games
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const mem = new Map();
 const A = () => window.CCAccount;
@@ -21,13 +22,14 @@ async function get(fen) {
   mem.set(k, p); return p;
 }
 async function contribute(start, moves, E, opts = {}) {
-  if (localStorage.getItem('cc-pool-off') === '1' || !ready() || start !== START || !moves || moves.length < 6) return;
+  if (localStorage.getItem('cc-pool-off') === '1' || !ready() || start !== START || !moves || moves.length < 4) return;
   const f = A().fs(), d = A().db();
   const p = new E.Pos(start);
-  const n = Math.min(MAX_PLY, moves.length);
-  for (let i = 0; i < n; i++) {
+  const end = new E.Pos(start); for (const u of moves) { const m = end.fromUci(u); if (!m) return; end.make(m); }
+  const mated = end.status() === 'checkmate';
+  for (let i = 0; i < moves.length; i++) {
     const u = moves[i]; const m = p.fromUci(u); if (!m) break;
-    if (opts.onlySide == null || p.side === opts.onlySide) {
+    if ((i < MAX_PLY || (mated && i >= moves.length - FINISH)) && (opts.onlySide == null || p.side === opts.onlySide)) {
       const k = keyOf(p.fen());
       // w counts the games this move's side went on to win
       const data = { n: f.increment(1), m: { [u]: f.increment(1) } };
