@@ -2,6 +2,8 @@
 // When you publish a change: bump VERSION in sw.js, and put a line about it in NOTES below.
 (function () {
   const NOTES = {
+    'chess-coach-v27': 'Your profile now shows only the badges you\u2019ve earned, with the rest under a \u201cstill to collect\u201d arrow. The computer learns from games people win.',
+    'chess-coach-v26': 'The computer now learns from games people win: it favours opening moves that win, and shows how often each popular move won. The coach voice is gone.',
     'chess-coach-v25': 'The coach voice is gone. The coach opens on a clean start after a refresh, and it now learns what people play from everyone\u2019s games.',
     'chess-coach-v24': 'The coach opens on a clean start after a refresh. Screen sharing, the move pool and saved shared games are all included.',
     'chess-coach-v23': 'Screen sharing no longer mistakes move dots for pieces, and your screen-shared games are now saved and reviewed in your history. The coach also learns from everyone\u2019s games (anonymously) and shows what players usually play in each opening.',

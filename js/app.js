@@ -226,14 +226,18 @@ function poolFor(p, ply) {
   window.CCPool.get(p.fen()).then(d => { if (!d) { POOL.delete(k); return; } POOL.set(k, d); if (d.n) renderCoach(); });
   return 'wait';
 }
+// favour moves that won: a move's weight grows with how often its side went on to win
+const poolWeight = m => m.c * (0.4 + 1.6 * (m.w || 0) / m.c);
+// who won, from a saved result like "You won on time" / "Lost by checkmate"
+function resultWinner(text, color) { if (/^(you )?won/i.test(text || '')) return color; if (/^(you )?lost/i.test(text || '')) return color ^ 1; return null; }
 function poolPick(d) {
-  let r = Math.random() * d.moves.reduce((a, m) => a + m.c, 0);
-  for (const m of d.moves) { r -= m.c; if (r <= 0) return m.u; }
+  let r = Math.random() * d.moves.reduce((a, m) => a + poolWeight(m), 0);
+  for (const m of d.moves) { r -= poolWeight(m); if (r <= 0) return m.u; }
   return d.moves[0] && d.moves[0].u;
 }
 function poolHtml(p, d, opp) {
   const tot = d.moves.reduce((a, m) => a + m.c, 0) || 1;
-  const rows = d.moves.filter(m => p.fromUci(m.u)).slice(0, 3).map(m => `<li><b>${esc(p.san(p.fromUci(m.u)))}</b> <span class="muted">${Math.round(m.c * 100 / tot)}%</span></li>`).join('');
+  const rows = d.moves.filter(m => p.fromUci(m.u)).slice(0, 3).map(m => `<li><b>${esc(p.san(p.fromUci(m.u)))}</b> <span class="muted">${Math.round(m.c * 100 / tot)}% of players${m.c >= 2 ? `, won ${Math.round((m.w || 0) * 100 / m.c)}%` : ''}</span></li>`).join('');
   if (!rows) return '';
   return `<section class="card"><span class="lbl">\u{1F465} ${opp ? 'Your opponent will probably play' : 'What players here play'}</span><ul>${rows}</ul><p class="muted">From ${d.n} game${d.n === 1 ? '' : 's'} by players of this app, shared anonymously.</p></section>`;
 }
@@ -285,6 +289,12 @@ function afterChange() {
         // play like real people in the opening, using everyone's games
         const d = poolFor(pos, S.moves.length);
         if (d && d !== 'wait' && d.n >= 3 && Math.random() < 0.75) { const u = poolPick(d); if (u && pos.fromUci(u)) { setTimeout(() => { if (g === gen) apply(u); }, 450); return; } }
+      }
+      if (S.mode === 'play' && !S.botStyle && S.level >= 2) {
+        // Hard: while the opening is still level, reuse moves that keep winning for players of this side
+        const d = poolFor(pos, S.moves.length), a = cache.get(k);
+        const good = d && d !== 'wait' ? d.moves.filter(m => m.c >= 3 && m.w / m.c >= 0.55 && pos.fromUci(m.u)).sort((x, y) => poolWeight(y) - poolWeight(x)) : [];
+        if (good.length && a && a.best && (good[0].u === a.best || Math.abs(a.score) < 80) && Math.random() < 0.6) { const u = good[0].u; setTimeout(() => { if (g === gen) apply(u); }, 350); return; }
       }
       if (lvl.kind === 'search' && lvl.time >= 1000 && cache.has(k) && cache.get(k).best) { setTimeout(() => apply(cache.get(k).best), 350); return; }
       enqueue('play', { level: lvl }, r => { if (g !== gen) return; setTimeout(() => { if (g === gen) apply(r.best); }, 250); });
@@ -1095,8 +1105,8 @@ function bgNext() {
   const step = () => {
     if (n > g.moves.length) {
       const r = summarise(g.start, g.moves, g.color);
-      r.kind = 'screen'; r.opp = 'Screen-shared game'; r.result = g.result; r.tc = '';
-      saveReview(r); try { window.CCPool?.contribute(g.start, g.moves, E); } catch (e) {} renderPatterns(); renderPuzzleLists();
+      r.kind = 'screen'; r.opp = 'Read my game'; r.result = g.result; r.tc = '';
+      saveReview(r); try { window.CCPool?.contribute(g.start, g.moves, E, { winner: resultWinner(r.result, g.color) }); } catch (e) {} renderPatterns(); renderPuzzleLists();
       bgBusy = false; bgNext(); return;
     }
     const k = rKey(g.start, g.moves, n);
@@ -1663,7 +1673,7 @@ function startPostReview() {
       r.kind = S.mode === 'online' ? 'friend' : 'computer';
       r.opp = S.mode === 'online' ? oppName() : S.botStyle ? S.botStyle.name + ' bot' : 'Computer · ' + (LEVELS[Math.min(S.level, LEVELS.length - 1)] || LEVELS[0]).name;
       r.tc = CLK.tc ? tcLabel(CLK.tc) : 'No clock';
-      review.result = r; saveReview(r); try { window.CCPool?.contribute(start, moves, E, { onlySide: color }); } catch (e) {} renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); return;
+      review.result = r; saveReview(r); try { window.CCPool?.contribute(start, moves, E, { onlySide: color, winner: resultWinner(r.result, color) }); } catch (e) {} renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); return;
     }
     const kk = rKey(start, moves, n);
     const tick = () => { done++; const pc = Math.round(done / total * 100); const a = $('postpct'), b = $('postbar'); if (a) a.textContent = `The coach is going through your game\u2026 ${pc}%`; if (b) b.style.width = pc + '%'; step(n + 1); };
@@ -1722,7 +1732,7 @@ function myPuzzles() {
       for (const u of g.moves.slice(0, c.n - 1)) { const m = p.fromUci(u); if (!m) { ok = false; break; } p.make(m); }
       if (!ok || !p.fromUci(c.best)) continue;
       const fen = p.fen(); if (seen.has(fen)) continue; seen.add(fen);
-      out.push({ id: (g.ts || 0) + ':' + c.n, fen, best: [c.best], played: c.san, bestSan: c.bestSan, label: c.label, why: c.why, opp: g.opp || 'the computer', when: g.ts ? new Date(g.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : (g.date || ''), ts: g.ts || 0 });
+      out.push({ id: (g.ts || 0) + ':' + c.n, fen, best: [c.best], played: c.san, bestSan: c.bestSan, label: c.label, why: c.why, opp: g.kind === 'screen' ? 'your opponent' : g.opp || 'the computer', when: g.ts ? new Date(g.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : (g.date || ''), ts: g.ts || 0 });
     }
   }
   return out.sort((a, b) => b.ts - a.ts);

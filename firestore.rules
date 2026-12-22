@@ -84,11 +84,13 @@ service cloud.firestore {
     match /pool/{pos} {
       allow read: if signedIn();
       allow create: if signedIn() && pos.size() < 120
-        && request.resource.data.keys().hasOnly(['n', 'm'])
-        && request.resource.data.n == 1 && request.resource.data.m.size() == 1;
+        && request.resource.data.keys().hasOnly(['n', 'm', 'w'])
+        && request.resource.data.n == 1 && request.resource.data.m.size() == 1
+        && (!('w' in request.resource.data) || request.resource.data.w.size() == 1);
       allow update: if signedIn()
-        && request.resource.data.keys().hasOnly(['n', 'm'])
+        && request.resource.data.keys().hasOnly(['n', 'm', 'w'])
         && request.resource.data.n == resource.data.n + 1
+        && (!('w' in request.resource.data) || request.resource.data.w.size() <= request.resource.data.m.size())
         && request.resource.data.m.size() <= resource.data.m.size() + 1
         && request.resource.data.m.size() <= 80;
     }

@@ -15,7 +15,7 @@ async function get(fen) {
   const f = A().fs();
   const p = f.getDoc(f.doc(A().db(), 'pool', k)).then(s => {
     if (!s.exists()) return { n: 0, moves: [] };
-    const d = s.data(); const moves = Object.entries(d.m || {}).map(([u, c]) => ({ u, c })).sort((a, b) => b.c - a.c);
+    const d = s.data(); const w = d.w || {}; const moves = Object.entries(d.m || {}).map(([u, c]) => ({ u, c, w: Math.min(c, w[u] || 0) })).sort((a, b) => b.c - a.c);
     return { n: d.n || 0, moves };
   }).catch(() => null);
   mem.set(k, p); return p;
@@ -29,7 +29,10 @@ async function contribute(start, moves, E, opts = {}) {
     const u = moves[i]; const m = p.fromUci(u); if (!m) break;
     if (opts.onlySide == null || p.side === opts.onlySide) {
       const k = keyOf(p.fen());
-      try { await f.setDoc(f.doc(d, 'pool', k), { n: f.increment(1), m: { [u]: f.increment(1) } }, { merge: true }); } catch (e) { /* rules not published or offline */ }
+      // w counts the games this move's side went on to win
+      const data = { n: f.increment(1), m: { [u]: f.increment(1) } };
+      if (opts.winner === p.side) data.w = { [u]: f.increment(1) };
+      try { await f.setDoc(f.doc(d, 'pool', k), data, { merge: true }); } catch (e) { /* rules not published or offline */ }
       mem.delete(k);
     }
     p.make(m);

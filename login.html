@@ -156,7 +156,10 @@ function renderBadges() {
     ${L.next ? `<div class="lvlbar"><i style="width:${Math.max(4, Math.min(100, Math.round((p.rating - L.from) / (L.next.at - L.from) * 100)))}%"></i></div><p class="small muted">${L.next.at - p.rating} to ${escH(L.next.name)}. Your rating goes up as your accuracy and results improve.</p>` : '<p class="small muted">Top level. Keep it up!</p>'}</div></div>`
     : '<p class="small muted lvlrow">Finish 3 games to get your Coach rating and level.</p>';
   const got = p.badges.filter(b => b.earned).length;
-  $('badgegrid').innerHTML = `<p class="small muted">${got} of ${p.badges.length} earned</p>` + p.badges.map(b => `<div class="badge ${b.earned ? 'on' : ''}" title="${escH(b.desc)}"><span class="bi">${b.icon}</span><b>${escH(b.name)}</b><small>${b.earned ? 'Earned ' + new Date(b.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : escH(b.desc)}</small></div>`).join('');
+  const card = b => `<div class="badge ${b.earned ? 'on' : ''}" title="${escH(b.desc)}"><span class="bi">${b.icon}</span><b>${escH(b.name)}</b><small>${b.earned ? 'Earned ' + new Date(b.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : escH(b.desc)}</small></div>`;
+  const left = p.badges.filter(b => !b.earned), wasOpen = !!document.querySelector('#badgemore[open]');
+  $('badgegrid').innerHTML = `<p class="small muted">${got} of ${p.badges.length} earned</p>` + (got ? p.badges.filter(b => b.earned).map(card).join('') : '<p class="small muted">No badges yet. Play a game to earn your first one.</p>')
+    + (left.length ? `<details id="badgemore" class="badgemore"${wasOpen ? ' open' : ''}><summary>${left.length} still to collect</summary><div class="badgegrid">${left.map(card).join('')}</div></details>` : '');
 }
 addEventListener('cc-synced', () => { if (!$('badges').hidden) renderBadges(); });
 
@@ -222,7 +225,7 @@ function renderHistory() {
   const shown = showAll ? games : games.slice(0, 10);
   $('histlist').innerHTML = games.length ? shown.map(g => {
     const o = outcome(g.result), kind = kindOf(g);
-    const who = g.opp || (kind === 'friend' ? 'A friend' : g.kind ? 'Computer' : 'Earlier game');
+    const who = (kind === 'screen' ? 'Read my game' : g.opp) || (kind === 'friend' ? 'A friend' : g.kind ? 'Computer' : 'Earlier game');
     const when = g.ts ? new Date(g.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : (g.date || '');
     const can = g.moves && g.moves.length && g.items && g.items.length && g.items[0].uci;
     const body = `<span class="hres ${o}">${o === 'win' ? 'W' : o === 'loss' ? 'L' : o === 'draw' ? '½' : '·'}</span>
