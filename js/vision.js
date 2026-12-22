@@ -221,7 +221,16 @@ function BoardVision(TEMPLATE_SETS) {
       total++; lums.push(lum[i]);
       const x = i % G, y = (i / G) | 0; if (x >= G * 0.31 && x < G * 0.69 && y >= G * 0.25 && y < G * 0.75) centre++;
     }
-    const occupied = centre / (G * G * 0.38 * 0.5) > 0.12 && total > G * G * 0.07;
+    let occupied = centre / (G * G * 0.38 * 0.5) > 0.12 && total > G * G * 0.07;
+    // sites draw a round dot on squares a selected piece can move to: small, centred, filled, flat colour. Not a piece.
+    if (occupied && total < G * G * 0.2) {
+      let x0 = G, y0 = G, x1 = 0, y1 = 0;
+      for (let i = 0; i < G * G; i++) if (mask[i]) { const x = i % G, y = (i / G) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      const bw = x1 - x0 + 1, bh = y1 - y0 + 1, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      const m = lums.reduce((a, b) => a + b, 0) / lums.length, sd = Math.sqrt(lums.reduce((a, b) => a + (b - m) * (b - m), 0) / lums.length);
+      const round = Math.abs(bw - bh) <= G * 0.08 && bw < G * 0.5 && Math.abs(cx - G / 2) < G * 0.1 && Math.abs(cy - G / 2) < G * 0.1 && total / (bw * bh) > 0.62;
+      if (round && sd < 14) occupied = false;
+    }
     let tone = 0;
     if (occupied) {
       // tone of the piece's inside (one pixel in from its outline), so thin outlines don't decide the colour

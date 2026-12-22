@@ -106,6 +106,8 @@ function restore(d) {
   }
   S.level = Math.max(0, Math.min(LEVELS.length - 1, S.level | 0));
   if (S.mode === 'review' || S.mode === 'online' || S.mode === 'puzzle' || S.mode === 'watch') S.mode = 'free';
+  // older saves could hold the starting setup with Black to move (from a screen read as Black): fix it
+  if (S.start && S.start !== E.START && S.start.split(' ')[0] === E.START.split(' ')[0] && S.start.split(' ')[1] === 'b') { S.start = E.START; S.moves = []; }
   try { rebuild(); } catch (e) { S.start = E.START; S.moves = []; rebuild(); }
 }
 
@@ -871,7 +873,7 @@ function readShot() {
   editing = { board, palette: 0 };
   // guess who is playing: the side at the bottom of the screenshot
   S.flip = r.flipped; S.user = r.flipped ? 1 : 0;
-  editState.turn = S.user;
+  editState.turn = isStartBoard(board) ? 0 : S.user;
   showEditor(true);
   shotMsg(r.plausible ? `Found the board and ${r.pieces} pieces. Check it matches your screen, tap any square to fix it, then tap Analyse.` : `That reading can\u2019t be right (${r.pieces} pieces). Drag a square over just the board in the preview, or crop the screenshot closer to the board.`, !r.plausible);
   resetJobs(); renderBoard(); renderCoach();
@@ -948,6 +950,8 @@ const live = { stream: null, video: null, timer: 0, box: null, last: '', stable:
 if (!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) || matchMedia('(pointer: coarse) and (hover: none)').matches) { const lc = $('livecard'); if (lc) lc.hidden = true; }
 function liveMsg(t, bad) { const el = $('livemsg'); el.textContent = t; el.classList.toggle('bad', !!bad); }
 function boardKey(board) { return board.join(','); }
+// the starting setup is always White to move, whichever side you play
+const isStartBoard = b => boardKey(b) === boardKey(posBoard(new E.Pos(E.START)));
 function posBoard(p) { const out = []; for (let r = 7; r >= 0; r--) for (let f = 0; f < 8; f++) out.push(p.b[r * 16 + f]); return out; }
 async function startLive() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { liveMsg('This browser can\u2019t share the screen here. Open the downloaded Chess coach file in Chrome or Edge on your computer.', true); return; }
@@ -970,7 +974,7 @@ async function startLive() {
   live.timer = setInterval(liveTick, 200);
 }
 function stopLive() {
-  clearInterval(live.timer); live.timer = 0;
+  clearInterval(live.timer); live.timer = 0; saveLiveGame();
   if (live.stream) live.stream.getTracks().forEach(t => t.stop());
   live.stream = null; live.video = null;
   $('livestart').hidden = false; $('livestop').hidden = true;
@@ -1022,9 +1026,67 @@ function liveTick() {
     if (flipped) board = board.reverse();
     const k = boardKey(board);
     if (k === live.applied) return;
+    // sites draw move dots, rings and highlights when you click a piece. A reading that no legal move explains
+    // and that adds pieces, or only changes piece types in place, is almost always that: wait before trusting it.
+    const user = flipped ? 1 : 0;
+    if (S.mode === 'live' && S.user === user && !liveExplain(board)) {
+      const cur = posBoard(pos), cnt = b => b.filter(Boolean).length;
+      const sameSquares = cur.every((v, i) => !!v === !!board[i]);
+      const wait = cnt(board) > cnt(cur) ? 4000 : sameSquares ? 3000 : 1200;
+      if (live.pendingKey !== k) { live.pendingKey = k; live.pendingAt = now; }
+      if (now - live.pendingAt < wait) { live.dirty = true; return; }
+    }
+    live.pendingKey = '';
     live.applied = k;
     applyLiveBoard(board, flipped);
   } finally { live.busy = false; }
+}
+// ---- screen-shared games go to your history too (reviewed on a second engine so watching isn't slowed) ----
+let bgWorker = null; const bgQueue = []; let bgBusy = false, bgId = 0;
+function saveLiveGame() {
+  if (S.mode !== 'live' || S.moves.length < 10) return;
+  const k = S.start + '|' + S.moves.join(' ');
+  if (live.savedKey === k) return; live.savedKey = k;
+  const p = new E.Pos(S.start); for (const u of S.moves) p.make(p.fromUci(u));
+  const st = p.status();
+  const result = st === 'checkmate' ? (p.side === S.user ? 'Lost by checkmate' : 'Won by checkmate') : st ? 'Draw' : 'Shared game (unfinished)';
+  bgQueue.push({ start: S.start, moves: S.moves.slice(), color: S.user, result });
+  liveMsg('Saved this game to your history. The coach is reviewing it in the background.');
+  bgNext();
+}
+function bgNext() {
+  if (bgBusy || !bgQueue.length) return;
+  if (!bgWorker) { try { bgWorker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }))); } catch (e) { bgWorker = null; } }
+  if (!bgWorker) { bgQueue.length = 0; return; }
+  bgBusy = true; const g = bgQueue.shift(); let n = 0;
+  const step = () => {
+    if (n > g.moves.length) {
+      const r = summarise(g.start, g.moves, g.color);
+      r.kind = 'screen'; r.opp = 'Screen-shared game'; r.result = g.result; r.tc = '';
+      saveReview(r); renderPatterns(); renderPuzzleLists();
+      bgBusy = false; bgNext(); return;
+    }
+    const k = rKey(g.start, g.moves, n);
+    if (cache.has(k) && cache.get(k).best !== undefined) { n++; step(); return; }
+    const p = new E.Pos(g.start); for (const u of g.moves.slice(0, n)) p.make(p.fromUci(u));
+    const st = p.status();
+    if (st) { cache.set(k, { score: st === 'checkmate' ? -E.MATE : 0, best: '', pv: [], over: st }); n++; step(); return; }
+    const id = ++bgId;
+    bgWorker.onmessage = ev => { if (ev.data.id !== id) return; cache.set(k, ev.data); n++; step(); };
+    bgWorker.postMessage({ id, start: g.start, moves: g.moves.slice(0, n), job: 'analyze', time: 350 });
+  };
+  step();
+}
+function liveExplain(board) {
+  const target = boardKey(board);
+  if (boardKey(posBoard(pos)) === target) return [];
+  for (const m1 of pos.legal()) {
+    pos.make(m1);
+    if (boardKey(posBoard(pos)) === target) { pos.unmake(); return [pos.uci(m1)]; }
+    for (const m2 of pos.legal()) { pos.make(m2); const hit = boardKey(posBoard(pos)) === target; pos.unmake(); if (hit) { const u2 = (() => { pos.make(m2); const u = pos.uci(m2); pos.unmake(); return u; })(); pos.unmake(); return [pos.uci(m1), u2]; } }
+    pos.unmake();
+  }
+  return null;
 }
 function applyLiveBoard(board, flipped) {
   const user = flipped ? 1 : 0;
@@ -1052,6 +1114,8 @@ function applyLiveBoard(board, flipped) {
     for (let i = 0; i < 64; i++) { if (before[i] !== board[i]) { const a = before[i], b = board[i]; if ((a && !(a & 8)) || (b && !(b & 8))) wc++; if ((a && (a & 8)) || (b && (b & 8))) bc++; } }
     if (wc && !bc) turn = 1; else if (bc && !wc) turn = 0;
   }
+  saveLiveGame();
+  if (isStartBoard(board)) turn = 0;
   const fen = boardToFen(board, turn);
   let p; try { p = new E.Pos(fen); } catch (e) { return; }
   if (p.inCheck(turn ^ 1)) { turn ^= 1; }

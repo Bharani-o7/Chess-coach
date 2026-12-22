@@ -224,7 +224,7 @@ function renderHistory() {
     const when = g.ts ? new Date(g.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : (g.date || '');
     const can = g.moves && g.moves.length && g.items && g.items.length && g.items[0].uci;
     const body = `<span class="hres ${o}">${o === 'win' ? 'W' : o === 'loss' ? 'L' : o === 'draw' ? '½' : '·'}</span>
-      <span class="hmain"><b>${kind === 'friend' ? '\u{1F465} ' : '\u{1F916} '}${escH(who)}</b><small>${escH(g.result || 'Game')} · ${g.color ? 'Black' : 'White'} · ${Math.ceil((g.plies || 0) / 2)} moves</small><small>${escH(when)}${g.tc ? ' · \u23F1 ' + escH(g.tc) : ''}</small></span>
+      <span class="hmain"><b>${kind === 'friend' ? '\u{1F465} ' : kind === 'screen' ? '\u{1F5A5}\uFE0F ' : '\u{1F916} '}${escH(who)}</b><small>${escH(g.result || 'Game')} · ${g.color ? 'Black' : 'White'} · ${Math.ceil((g.plies || 0) / 2)} moves</small><small>${escH(when)}${g.tc ? ' · \u23F1 ' + escH(g.tc) : ''}</small></span>
       <span class="hacc"><b>${g.accuracy ?? '-'}%</b><small>accuracy</small></span>`;
     const star = `<button type="button" class="hstar" data-star="${g.ts}" aria-pressed="${!!g.saved}" title="${g.saved ? 'Starred: kept for good. Tap to unstar' : 'Star to keep this game for good'}" aria-label="${g.saved ? 'Unstar' : 'Star'} this game">${g.saved ? '\u2605' : '\u2606'}</button>`;
     return `<li>${can ? `<a href="./#replay=${g.ts}" title="Replay this game on the board">${body}<span class="hgo">\u25B6</span></a>` : `<div>${body}</div>`}${star}</li>`;
