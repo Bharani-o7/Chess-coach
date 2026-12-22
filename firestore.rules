@@ -80,5 +80,17 @@ service cloud.firestore {
               || (resource.data.turn == 'b' && request.auth.uid == resource.data.black))));
       allow delete: if signedIn() && request.auth.uid in resource.data.players && resource.data.status == 'invited';
     }
+    // shared move pool: anonymous counts of moves played in each opening position
+    match /pool/{pos} {
+      allow read: if signedIn();
+      allow create: if signedIn() && pos.size() < 120
+        && request.resource.data.keys().hasOnly(['n', 'm'])
+        && request.resource.data.n == 1 && request.resource.data.m.size() == 1;
+      allow update: if signedIn()
+        && request.resource.data.keys().hasOnly(['n', 'm'])
+        && request.resource.data.n == resource.data.n + 1
+        && request.resource.data.m.size() <= resource.data.m.size() + 1
+        && request.resource.data.m.size() <= 80;
+    }
   }
 }

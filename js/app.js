@@ -211,6 +211,27 @@ function quietGame() { return (S.mode === 'play' && !S.ended && !pos.status()) |
 // ---- online game against a friend (network side lives in js/friends.js) ----
 const ON = { id: null, game: null };
 const onlineOver = () => S.mode === 'online' && (!ON.game || ON.game.status === 'over');
+// ---- shared move pool (what players of this app play in each opening position) ----
+const POOL = new Map();
+function poolFor(p, ply) {
+  if (!window.CCPool || S.start !== E.START || ply >= window.CCPool.MAX_PLY) return null;
+  const k = window.CCPool.keyOf(p.fen());
+  if (POOL.has(k)) return POOL.get(k);
+  POOL.set(k, 'wait');
+  window.CCPool.get(p.fen()).then(d => { if (!d) { POOL.delete(k); return; } POOL.set(k, d); if (d.n) renderCoach(); });
+  return 'wait';
+}
+function poolPick(d) {
+  let r = Math.random() * d.moves.reduce((a, m) => a + m.c, 0);
+  for (const m of d.moves) { r -= m.c; if (r <= 0) return m.u; }
+  return d.moves[0] && d.moves[0].u;
+}
+function poolHtml(p, d, opp) {
+  const tot = d.moves.reduce((a, m) => a + m.c, 0) || 1;
+  const rows = d.moves.filter(m => p.fromUci(m.u)).slice(0, 3).map(m => `<li><b>${esc(p.san(p.fromUci(m.u)))}</b> <span class="muted">${Math.round(m.c * 100 / tot)}%</span></li>`).join('');
+  if (!rows) return '';
+  return `<section class="card"><span class="lbl">\u{1F465} ${opp ? 'Your opponent will probably play' : 'What players here play'}</span><ul>${rows}</ul><p class="muted">From ${d.n} game${d.n === 1 ? '' : 's'} by players of this app, shared anonymously.</p></section>`;
+}
 function computerSide() {
   if (S.mode === 'play' || S.mode === 'drill') return S.user ^ 1;
   return -1;
@@ -255,6 +276,11 @@ function afterChange() {
     const g = gen, k = key();
     const play = () => {
       const lvl = S.mode === 'drill' ? DRILL_LEVEL : S.botStyle ? S.botStyle : LEVELS[Math.min(S.level, LEVELS.length - 1)];
+      if (S.mode === 'play' && !S.botStyle && S.level < 2) {
+        // play like real people in the opening, using everyone's games
+        const d = poolFor(pos, S.moves.length);
+        if (d && d !== 'wait' && d.n >= 3 && Math.random() < 0.75) { const u = poolPick(d); if (u && pos.fromUci(u)) { setTimeout(() => { if (g === gen) apply(u); }, 450); return; } }
+      }
       if (lvl.kind === 'search' && lvl.time >= 1000 && cache.has(k) && cache.get(k).best) { setTimeout(() => apply(cache.get(k).best), 350); return; }
       enqueue('play', { level: lvl }, r => { if (g !== gen) return; setTimeout(() => { if (g === gen) apply(r.best); }, 250); });
     };
@@ -626,6 +652,8 @@ function renderCoachInner() {
         out.push(thinkHtml());
       }
     }
+    const opp = S.mode === 'live' && pos.side !== S.user;
+    if (showSuggestion() || opp) { const d = poolFor(pos, S.moves.length); if (d && d !== 'wait' && d.n) out.push(poolHtml(pos, d, opp)); }
   }
   if (st && S.mode === 'drill') {
     const won = st === 'checkmate' && pos.side !== S.user;
@@ -1063,7 +1091,7 @@ function bgNext() {
     if (n > g.moves.length) {
       const r = summarise(g.start, g.moves, g.color);
       r.kind = 'screen'; r.opp = 'Screen-shared game'; r.result = g.result; r.tc = '';
-      saveReview(r); renderPatterns(); renderPuzzleLists();
+      saveReview(r); try { window.CCPool?.contribute(g.start, g.moves, E); } catch (e) {} renderPatterns(); renderPuzzleLists();
       bgBusy = false; bgNext(); return;
     }
     const k = rKey(g.start, g.moves, n);
@@ -1630,7 +1658,7 @@ function startPostReview() {
       r.kind = S.mode === 'online' ? 'friend' : 'computer';
       r.opp = S.mode === 'online' ? oppName() : S.botStyle ? S.botStyle.name + ' bot' : 'Computer · ' + (LEVELS[Math.min(S.level, LEVELS.length - 1)] || LEVELS[0]).name;
       r.tc = CLK.tc ? tcLabel(CLK.tc) : 'No clock';
-      review.result = r; saveReview(r); renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); speakSummary(r); return;
+      review.result = r; saveReview(r); try { window.CCPool?.contribute(start, moves, E, { onlySide: color }); } catch (e) {} renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); speakSummary(r); return;
     }
     const kk = rKey(start, moves, n);
     const tick = () => { done++; const pc = Math.round(done / total * 100); const a = $('postpct'), b = $('postbar'); if (a) a.textContent = `The coach is going through your game\u2026 ${pc}%`; if (b) b.style.width = pc + '%'; step(n + 1); };

@@ -120,7 +120,8 @@ function renderProfile(s) {
   const st = window.CCStreak.get();
   const rem = localStorage.getItem('cc-remind') === 'on';
   $('streakcard').innerHTML = `<div class="streakrow"><span class="flame">\u{1F525}</span><div><b>${st.cur} day${st.cur === 1 ? '' : 's'}</b><span class="small muted"> streak \u00b7 best ${st.best} day${st.best === 1 ? '' : 's'}</span><p class="small muted">${st.today ? 'Today counts. Open the app again tomorrow to make it ' + (st.cur + 1) + '.' : 'Open the coach today to keep it going.'}</p></div></div>
-    <p class="small muted remrow">${rem ? '\u{1F514} Daily reminder is on. <button type="button" class="linkbtn" id="remoff">Turn off</button>' : '<button type="button" class="linkbtn" id="remon">\u{1F514} Remind me every evening to keep my streak</button>'}</p><p class="authmsg" id="remmsg"></p>`;
+    <p class="small muted remrow">${rem ? '\u{1F514} Daily reminder is on. <button type="button" class="linkbtn" id="remoff">Turn off</button>' : '<button type="button" class="linkbtn" id="remon">\u{1F514} Remind me every evening to keep my streak</button>'}</p><p class="authmsg" id="remmsg"></p>
+    <p class="small muted remrow">${localStorage.getItem('cc-pool-off') === '1' ? '\u{1F465} Your games are not shared with the coach. <button type="button" class="linkbtn" id="poolon">Share them anonymously</button>' : '\u{1F465} Your opening moves help the coach learn what people play. Only the positions and moves are shared, never your name. <button type="button" class="linkbtn" id="pooloff">Stop sharing</button>'}</p>`;
 }
 function openEditor() {
   const s = A().state; pick = (s.profile && s.profile.avatar) || '';
@@ -142,6 +143,7 @@ $('profform').addEventListener('submit', async e => {
   catch (er) { $('pmsg').textContent = A().nice(er); }
 });
 $('streakcard').addEventListener('click', async e => {
+  if (e.target.id === 'pooloff' || e.target.id === 'poolon') { if (e.target.id === 'pooloff') localStorage.setItem('cc-pool-off', '1'); else localStorage.removeItem('cc-pool-off'); renderProfile(A().state); return; }
   if (e.target.id === 'remon') { $('remmsg').textContent = ''; try { const push = await A().enableReminders(); renderProfile(A().state); $('remmsg').classList.add('ok'); $('remmsg').textContent = push ? 'Done. You\u2019ll get a reminder around 7 PM on days you haven\u2019t opened the coach.' : 'Saved. You\u2019ll see reminders once the site owner finishes the notification setup.'; } catch (er) { $('remmsg').textContent = er.message; } }
   if (e.target.id === 'remoff') { await A().disableReminders().catch(() => {}); renderProfile(A().state); }
 });

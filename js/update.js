@@ -2,7 +2,7 @@
 // When you publish a change: bump VERSION in sw.js, and put a line about it in NOTES below.
 (function () {
   const NOTES = {
-    'chess-coach-v23': 'Screen sharing no longer mistakes move dots for pieces, and your screen-shared games are now saved and reviewed in your history.',
+    'chess-coach-v23': 'Screen sharing no longer mistakes move dots for pieces, and your screen-shared games are now saved and reviewed in your history. The coach also learns from everyone\u2019s games (anonymously) and shows what players usually play in each opening.',
     'chess-coach-v22': 'Screen sharing is much faster now: moves show up in under a second.',
     'chess-coach-v21': 'The coach\u2019s voice is smoother now and only talks after a game, explaining your mistakes. Pick a voice under the board.',
     'chess-coach-v20': 'Watch your friends\u2019 games live with the coach commenting on every move, and practise against a bot that plays like your friend (Friends tab).',
