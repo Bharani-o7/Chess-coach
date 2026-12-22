@@ -162,7 +162,8 @@
     const t = document.getElementById('toast'); if (!t) return;
     const b = p.badges.filter(x => p.added.includes(x.id));
     t.classList.remove('quiet');
-    t.innerHTML = `<span>${b.map(x => `${x.icon} <b>${escA(x.name)}</b>`).join(', ')} \u2013 new badge${b.length > 1 ? 's' : ''}!</span><a class="btnlink" href="login.html#badges">See badges</a><button type="button" data-fodismiss>OK</button>`;
+    const boards = (window.CCThemes?.list || []).filter(th => p.added.includes(th.need)).map(th => th.name);
+    t.innerHTML = `<span>${b.map(x => `${x.icon} <b>${escA(x.name)}</b>`).join(', ')} \u2013 new badge${b.length > 1 ? 's' : ''}!${boards.length ? ` You unlocked the ${escA(boards.join(' and '))} board.` : ''}</span><a class="btnlink" href="login.html#badges">See badges</a><button type="button" data-fodismiss>OK</button>`;
     t.hidden = false; setTimeout(() => { if (t.querySelector('[data-fodismiss]')) t.hidden = true; }, 9000);
   };
 })();

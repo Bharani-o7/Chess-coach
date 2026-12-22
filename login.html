@@ -59,6 +59,11 @@
     <h2>Badges</h2>
     <div id="badgegrid" class="badgegrid"></div>
   </section>
+  <section class="card histcard" id="boards" hidden>
+    <h2>Board themes</h2>
+    <p class="small muted">Earn badges to unlock new boards. Tap one to use it.</p>
+    <div id="boardgrid" class="boardgrid"></div>
+  </section>
   <section class="card histcard" id="history" hidden>
     <h2>Your games</h2>
     <div class="seg histtabs" role="group" aria-label="Show games">
@@ -74,6 +79,7 @@
   </section>
 </main>
 <script src="js/history.js"></script>
+<script src="js/themes.js"></script>
 <script src="js/firebase-config.js"></script>
 <script type="module" src="js/account.js"></script>
 <script type="module">
@@ -149,6 +155,12 @@ $('streakcard').addEventListener('click', async e => {
 });
 
 // ---- level and badges ----
+function renderBoards() {
+  const T = window.CCThemes; if (!T) return;
+  const cur = T.current().id, names = {}; (window.CCProgress?.progress().badges || []).forEach(b => names[b.id] = b.name);
+  $('boardgrid').innerHTML = T.list.map(t => { const ok = T.unlocked(t); return `<button type="button" class="boardopt${t.id === cur ? ' on' : ''}" data-board="${t.id}"${ok ? '' : ' disabled'} aria-pressed="${t.id === cur}"><span class="sw" style="background:conic-gradient(${t.dark} 0 25%,${t.light} 0 50%,${t.dark} 0 75%,${t.light} 0)"></span><b>${escH(t.name)}</b><small>${t.id === cur ? 'In use' : ok ? 'Tap to use' : '\u{1F512} ' + escH(names[t.need] || 'a badge')}</small></button>`; }).join('');
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-board]'); if (b && window.CCThemes?.choose(b.dataset.board)) renderBoards(); });
 function renderBadges() {
   const p = window.CCProgress.progress();
   const L = p.level;
@@ -161,7 +173,7 @@ function renderBadges() {
   $('badgegrid').innerHTML = `<p class="small muted">${got} of ${p.badges.length} earned</p>` + (got ? p.badges.filter(b => b.earned).map(card).join('') : '<p class="small muted">No badges yet. Play a game to earn your first one.</p>')
     + (left.length ? `<details id="badgemore" class="badgemore"${wasOpen ? ' open' : ''}><summary>${left.length} still to collect</summary><div class="badgegrid">${left.map(card).join('')}</div></details>` : '');
 }
-addEventListener('cc-synced', () => { if (!$('badges').hidden) renderBadges(); });
+addEventListener('cc-synced', () => { if (!$('badges').hidden) { renderBadges(); renderBoards(); } });
 
 // ---- progress charts: are you playing better? ----
 function svgChart(vals, opt) {
@@ -229,7 +241,7 @@ function renderHistory() {
     const when = g.ts ? new Date(g.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : (g.date || '');
     const can = g.moves && g.moves.length && g.items && g.items.length && g.items[0].uci;
     const body = `<span class="hres ${o}">${o === 'win' ? 'W' : o === 'loss' ? 'L' : o === 'draw' ? '½' : '·'}</span>
-      <span class="hmain"><b>${kind === 'friend' ? '\u{1F465} ' : kind === 'screen' ? '\u{1F5A5}\uFE0F ' : '\u{1F916} '}${escH(who)}</b><small>${escH(g.result || 'Game')} · ${g.color ? 'Black' : 'White'} · ${Math.ceil((g.plies || 0) / 2)} moves</small><small>${escH(when)}${g.tc ? ' · \u23F1 ' + escH(g.tc) : ''}</small></span>
+      <span class="hmain"><b>${kind === 'friend' ? '\u{1F465} ' : kind === 'import' ? '\u{1F310} ' : kind === 'screen' ? '\u{1F5A5}\uFE0F ' : '\u{1F916} '}${escH(who)}</b><small>${escH(g.result || 'Game')} · ${g.color ? 'Black' : 'White'} · ${Math.ceil((g.plies || 0) / 2)} moves</small><small>${escH(when)}${g.tc ? ' · \u23F1 ' + escH(g.tc) : ''}</small></span>
       <span class="hacc"><b>${g.accuracy ?? '-'}%</b><small>accuracy</small></span>`;
     const star = `<button type="button" class="hstar" data-star="${g.ts}" aria-pressed="${!!g.saved}" title="${g.saved ? 'Starred: kept for good. Tap to unstar' : 'Star to keep this game for good'}" aria-label="${g.saved ? 'Unstar' : 'Star'} this game">${g.saved ? '\u2605' : '\u2606'}</button>`;
     return `<li>${can ? `<a href="./#replay=${g.ts}" title="Replay this game on the board">${body}<span class="hgo">\u25B6</span></a>` : `<div>${body}</div>`}${star}</li>`;
@@ -250,6 +262,7 @@ const wait = setInterval(() => {
     document.querySelector('.authtabs').hidden = off || !!s.user;
     $('signedin').hidden = !s.user;
     $('badges').hidden = !s.user; if (s.user) renderBadges();
+    $('boards').hidden = !s.user; if (s.user) renderBoards();
     $('history').hidden = !s.user; if (s.user) { renderHistory(); if ((location.hash === '#games' || location.hash === '#badges') && !scrolled) { scrolled = true; $(location.hash.slice(1) === 'games' ? 'history' : 'badges').scrollIntoView({ block: 'start' }); } }
     if (s.user) { $('who').textContent = s.user.email || 'Google account'; $('syncline').textContent = s.status; renderProfile(s); }
   });

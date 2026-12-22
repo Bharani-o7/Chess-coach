@@ -355,3 +355,14 @@ dialog#iosinstall button{width:100%;margin-top:6px}
 .oprep{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}.opitem{display:flex;flex-direction:column;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#0002}
 .opline{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px}.opline p{margin:4px 0 0}.opline .bad{color:#ff8a80}
 
+.impform .row{display:flex;gap:8px}.impform input{flex:1;min-width:0;font:inherit;color:var(--ink);background:#0003;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.implist{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px}.implist li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#0002}.implist li span{display:flex;flex-direction:column;min-width:0}.implist li button{flex:none}
+.week h3 small{font-size:13px;margin-left:6px}.week small.good{color:#7fd18b}.week small.bad{color:#ef8a7a}.wkpr{padding-left:20px}.wkpr li{margin:6px 0}.wkpr button{margin-top:4px;display:block}
+.boardgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.boardopt{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 6px;border-radius:12px;border:1px solid var(--line);background:#0002;text-align:center}
+.boardopt .sw{width:56px;height:56px;border-radius:6px;background-size:50% 50%!important;box-shadow:0 2px 6px #0006}
+.boardopt.on{border-color:#e9c48a;background:#e9c48a14}.boardopt[disabled]{opacity:.5;filter:grayscale(.7);cursor:default}.boardopt b{font-size:13px}.boardopt small{font-size:11px;color:var(--mute)}
+.ltable{width:100%;border-collapse:collapse;margin:8px 0;font-size:14px}.ltable th,.ltable td{padding:6px 4px;text-align:center;border-bottom:1px solid var(--line)}.ltable td:nth-child(2),.ltable th:nth-child(2){text-align:left}.ltable tr.me td{color:#e9c48a}
+.league .mini2{margin:0}.league .mini2 button{flex:0 0 auto;padding:4px 10px;font-size:12px}
+#leagueform input#lname{width:100%;font:inherit;color:var(--ink);background:#0003;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:6px}
+.boardopt,.boardopt[aria-pressed=true]{color:var(--ink)}.boardopt.on{background:#e9c48a14}

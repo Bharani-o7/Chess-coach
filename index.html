@@ -118,18 +118,31 @@
       <div id="mypuzzles"></div>
       <h2>Opening trainer</h2>
       <div id="openingsout"></div>
+      <h2>Guess the move</h2>
+      <p class="muted">Play through famous games as the winner. Find the master’s move to score points.</p>
+      <div id="guessout"></div>
       <h2>Checkmate patterns</h2>
       <p class="muted">Every checkmate is a pattern. Learn them here, then spot them in your games. Each one opens on the board with the coach defending.</p>
       <div id="patterns"></div>
       <h2>Surprise traps that end fast</h2>
       <p class="muted">Short, sneaky lines from the opening that catch players who grab material without thinking.</p>
       <div class="traps" id="traps"></div>
-      <h2>Finish a won game</h2>
-      <p class="muted">When you are a queen or rook up, you still have to deliver mate. Practise these until they are automatic.</p>
+      <h2>Endgame trainer</h2>
+      <p class="muted">Win the basic endings against the computer: mate with a queen or rook, push a pawn home with your king, and the famous rook ending. Practise them until they are automatic.</p>
       <div id="endings"></div>
     </div>
 
     <div class="panel" id="p-games" hidden>
+      <section class="card">
+        <h3>Import your games</h3>
+        <p class="small">Type your username and the coach finds your recent games to review.</p>
+        <form id="impform" class="impform">
+          <div class="seg"><button type="button" data-impsite="chesscom" aria-pressed="true">Chess.com</button><button type="button" data-impsite="lichess" aria-pressed="false">Lichess</button></div>
+          <div class="row"><input id="impuser" autocomplete="off" spellcheck="false" placeholder="Your username" aria-label="Your username"><button type="submit" class="primary">Find my games</button></div>
+        </form>
+        <p id="impmsg" class="small" aria-live="polite"></p>
+        <div id="implist"></div>
+      </section>
       <section class="card">
         <h3>Review a game</h3>
         <p class="small">Paste a game from chess.com or lichess (Share → PGN), or plain moves like "1. e4 e5 2. Nf3 Nc6".</p>
@@ -142,6 +155,7 @@
         <p id="revmsg" class="warn" aria-live="polite"></p>
       </section>
       <div id="revout"></div>
+      <div id="weekout"></div>
       <h2>Your patterns</h2>
       <p class="muted">Built from every game you review here, kept in this browser.</p>
       <div id="patternsout"></div>
@@ -150,6 +164,7 @@
     <div class="panel" id="p-friends" hidden>
       <div class="tcpick" data-tc="friends"></div>
       <div id="friendsout"></div>
+      <div id="leagueout"></div>
     </div>
 
     <div class="panel learn" id="p-learn" hidden>
@@ -233,8 +248,10 @@ document.getElementById('piecetable').innerHTML = [
 ].map(([k, n, t]) => `<tr><td><img alt="" src="${PIECES[k]}"></td><td><strong>${n}</strong><br>${t}</td></tr>`).join('');
 </script>
 <script src="js/history.js"></script>
+<script src="js/themes.js"></script>
 <script src="js/pool.js"></script>
 <script src="js/puzzles.js"></script>
+<script src="js/famous.js"></script>
 <script src="js/app.js"></script>
 <script src="js/update.js"></script>
 <script src="js/firebase-config.js"></script>

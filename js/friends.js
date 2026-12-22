@@ -7,7 +7,7 @@ const NAME_RE = /^[a-z0-9_]{3,20}$/;
 const F = { online: {}, presUnsub: {}, presReady: new Set(), user: null, profile: null, reqIn: [], reqOut: [], games: [], unsub: [], gameUnsub: null, watching: null, msg: '', seenInvites: new Set() };
 const fs = () => window.CCAccount.fs(), db = () => window.CCAccount.db();
 
-function stopAll() { F.unsub.forEach(u => u()); F.unsub = []; presenceStop(); if (F.gameUnsub) F.gameUnsub(); F.gameUnsub = null; F.watching = null; }
+function stopAll() { leagueStop(); F.unsub.forEach(u => u()); F.unsub = []; presenceStop(); if (F.gameUnsub) F.gameUnsub(); F.gameUnsub = null; F.watching = null; }
 
 async function onUser(user) {
   stopAll(); F.user = user; F.profile = null; F.reqIn = []; F.reqOut = []; F.games = [];
@@ -33,8 +33,9 @@ function listen() {
       // my challenge was accepted: open it
       if (g.status === 'active' && g.invitedBy === uid && F.waitingFor === g.id) { F.waitingFor = null; window.__cc.openOnline(g.id, g, uid); }
     }
-    render(); setTimeout(presencePlayingCheck, 500);
+    render(); setTimeout(presencePlayingCheck, 500); leagueRecord();
   }, err));
+  leagueListen();
 }
 function err(e) { F.msg = 'Connection problem: ' + (e.code || e.message); render(); }
 
@@ -184,7 +185,97 @@ function toast(text, gameId) {
 
 // ---------- panel ----------
 function ago(ts) { const t = ts && ts.toMillis ? ts.toMillis() : 0; if (!t) return ''; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; }
+// ================= friend tournaments =================
+// A small league: friends' games against each other count for the points table (win 1, draw ½), and each week has a winner.
+const L = { list: [], results: {}, resUnsub: {}, unsub: null, view: 'week', creating: false, msg: '' };
+function leagueStop() { if (L.unsub) L.unsub(); L.unsub = null; Object.values(L.resUnsub).forEach(u => u()); L.resUnsub = {}; L.list = []; L.results = {}; renderLeagues(); }
+function leagueListen() {
+  const f = fs(), d = db(), uid = F.user.uid;
+  L.unsub = f.onSnapshot(f.query(f.collection(d, 'tournaments'), f.where('members', 'array-contains', uid)), s => {
+    L.list = s.docs.map(x => ({ id: x.id, ...x.data() }));
+    for (const t of L.list) if (!L.resUnsub[t.id]) L.resUnsub[t.id] = f.onSnapshot(f.collection(d, 'tournaments', t.id, 'results'), r => { L.results[t.id] = r.docs.map(x => ({ id: x.id, ...x.data() })); renderLeagues(); leagueRecord(); }, () => {});
+    for (const id of Object.keys(L.resUnsub)) if (!L.list.some(t => t.id === id)) { L.resUnsub[id](); delete L.resUnsub[id]; delete L.results[id]; }
+    renderLeagues(); leagueRecord();
+  }, e => { L.msg = e.code === 'permission-denied' ? 'Tournaments need the new Firebase rules to be published.' : 'Connection problem: ' + (e.code || e.message); renderLeagues(); });
+}
+const ms = ts => ts && ts.toMillis ? ts.toMillis() : 0;
+// write finished games between members into each league (the rules check them against the real game)
+const recording = new Set();
+function leagueRecord() {
+  if (!F.user) return;
+  const f = fs(), d = db();
+  for (const g of F.games) {
+    if (g.status !== 'over' || !['1-0', '0-1', '1/2-1/2'].includes(g.result) || !(g.moves || []).length) continue;
+    for (const t of L.list) {
+      if (!L.results[t.id] || !t.members.includes(g.white) || !t.members.includes(g.black)) continue;
+      if (ms(g.updated) && ms(t.created) && ms(g.updated) < ms(t.created)) continue;
+      const k = t.id + '/' + g.id; if (recording.has(k) || L.results[t.id].some(r => r.id === g.id)) continue;
+      recording.add(k);
+      f.setDoc(f.doc(d, 'tournaments', t.id, 'results', g.id), { white: g.white, black: g.black, whiteName: g.whiteName || '', blackName: g.blackName || '', result: g.result, at: f.serverTimestamp() }).catch(() => {});
+    }
+  }
+}
+function weekStart(off = 0) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + 7 * off); return d.getTime(); }
+function table(t, from, to) {
+  const rows = {}; for (const u of t.members) rows[u] = { uid: u, name: (t.names || {})[u] || 'Player', p: 0, w: 0, d: 0, l: 0, pts: 0 };
+  for (const r of L.results[t.id] || []) {
+    const at = ms(r.at) || Date.now(); if (from != null && (at < from || at >= to)) continue;
+    const W = rows[r.white], B = rows[r.black]; if (!W || !B) continue;
+    W.p++; B.p++;
+    if (r.result === '1-0') { W.w++; B.l++; W.pts += 1; } else if (r.result === '0-1') { B.w++; W.l++; B.pts += 1; } else { W.d++; B.d++; W.pts += .5; B.pts += .5; }
+  }
+  return Object.values(rows).sort((a, b) => b.pts - a.pts || b.w - a.w || a.name.localeCompare(b.name));
+}
+const half = n => String(n).replace('.5', '\u00bd').replace(/^0\u00bd/, '\u00bd');
+function renderLeagues() {
+  const el = $('leagueout'); if (!el) return;
+  if (!F.user || !F.profile) { el.innerHTML = ''; L.lastHtml = ''; return; }
+  const fr = friends(), uid = F.user.uid, w0 = weekStart(), w1 = weekStart(1), wp = weekStart(-1);
+  const cards = L.list.sort((a, b) => ms(b.created) - ms(a.created)).map(t => {
+    const week = L.view !== 'all', rows = table(t, week ? w0 : null, w1), last = table(t, wp, w0), champ = last[0] && last[0].p ? last[0] : null;
+    const addable = t.owner === uid ? fr.filter(x => !t.members.includes(x.uid)) : [];
+    return `<section class="card league"><div class="onlhead"><span class="lbl">\u{1F3C6} Tournament</span><span class="seg mini2"><button type="button" data-lview="week" aria-pressed="${week}">This week</button><button type="button" data-lview="all" aria-pressed="${!week}">All time</button></span></div>
+      <h3>${esc(t.name)}</h3>${champ ? `<p class="small">Last week\u2019s winner: <b>\u{1F947} ${esc(champ.name)}</b> with ${half(champ.pts)} point${champ.pts === 1 ? '' : 's'}</p>` : ''}
+      <table class="ltable"><thead><tr><th>#</th><th>Player</th><th title="Played">P</th><th title="Won">W</th><th title="Drawn">D</th><th title="Lost">L</th><th>Pts</th></tr></thead><tbody>${rows.map((r, i) => `<tr class="${r.uid === uid ? 'me' : ''}"><td>${i + 1}</td><td>${esc(r.name)}</td><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td><b>${half(r.pts)}</b></td></tr>`).join('')}</tbody></table>
+      <p class="small muted">Every finished game between two players here counts: win 1 point, draw \u00bd. ${week ? 'The table starts fresh every Monday.' : ''} Challenge them from your friends list above.</p>
+      ${t.owner === uid ? `<div class="row">${addable.length ? `<select data-ladd="${t.id}" aria-label="Add a friend"><option value="">Add a friend\u2026</option>${addable.map(x => `<option value="${x.uid}">${esc(x.name)}</option>`).join('')}</select>` : ''}<button type="button" data-ldel="${t.id}">Delete tournament</button></div>` : ''}</section>`;
+  }).join('');
+  const form = L.creating ? `<section class="card"><h3>New tournament</h3><form id="leagueform"><input id="lname" maxlength="40" placeholder="Name, e.g. Friday league" autocomplete="off"><p class="small muted">Who\u2019s playing? (up to 11 friends)</p>${fr.length ? fr.map(x => `<label class="check"><input type="checkbox" value="${x.uid}" data-lname="${esc(x.name)}"> ${esc(x.name)}</label>`).join('') : '<p class="muted">Add friends first.</p>'}<div class="row"><button type="submit" class="primary">Create</button><button type="button" id="lcancel">Cancel</button></div></form></section>` : '';
+  const html = `<h2>Tournaments</h2>${L.msg ? `<p class="authmsg">${esc(L.msg)}</p>` : ''}${cards || (L.creating ? '' : '<p class="muted">Start a small league with your friends. Every game you play against each other adds to the points table, and each week has a winner.</p>')}${form}${L.creating ? '' : '<button type="button" id="lnew" class="primary">\u2795 New tournament</button>'}`;
+  // only redraw when something changed, so typing in the form isn't interrupted
+  if (html === L.lastHtml) return; L.lastHtml = html;
+  const keepName = $('lname')?.value, keepPicks = new Set([...el.querySelectorAll('#leagueform input[type=checkbox]:checked')].map(c => c.value));
+  el.innerHTML = html;
+  if ($('lname')) { if (keepName != null) $('lname').value = keepName; el.querySelectorAll('#leagueform input[type=checkbox]').forEach(c => { if (keepPicks.has(c.value)) c.checked = true; }); }
+}
+document.addEventListener('click', async e => {
+  if (!F.user) return;
+  const f = fs(), d = db();
+  if (e.target.id === 'lnew') { L.creating = true; L.msg = ''; renderLeagues(); return; }
+  if (e.target.id === 'lcancel') { L.creating = false; renderLeagues(); return; }
+  const v = e.target.closest('[data-lview]'); if (v) { L.view = v.dataset.lview; renderLeagues(); return; }
+  const del = e.target.closest('[data-ldel]');
+  if (del) { if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = 'Tap again to delete'; return; } try { await f.deleteDoc(f.doc(d, 'tournaments', del.dataset.ldel)); } catch (er) { L.msg = er.message; renderLeagues(); } }
+});
+document.addEventListener('change', async e => {
+  const a = e.target.closest('[data-ladd]'); if (!a || !a.value || !F.user) return;
+  const f = fs(), d = db(), x = friends().find(y => y.uid === a.value); if (!x) return;
+  try { await f.updateDoc(f.doc(d, 'tournaments', a.dataset.ladd), { members: f.arrayUnion(x.uid), ['names.' + x.uid]: x.name }); } catch (er) { L.msg = er.message; renderLeagues(); }
+});
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'leagueform') return;
+  e.preventDefault();
+  const f = fs(), d = db(), uid = F.user.uid;
+  const name = $('lname').value.trim() || 'Friends league';
+  const picks = [...e.target.querySelectorAll('input[type=checkbox]:checked')].slice(0, 11);
+  if (!picks.length) { L.msg = 'Pick at least one friend.'; renderLeagues(); return; }
+  const names = { [uid]: F.profile.username }; picks.forEach(c => names[c.value] = c.dataset.lname);
+  try { await f.addDoc(f.collection(d, 'tournaments'), { name, owner: uid, members: [uid, ...picks.map(c => c.value)], names, created: f.serverTimestamp() }); L.creating = false; L.msg = ''; }
+  catch (er) { L.msg = er.code === 'permission-denied' ? 'Tournaments need the new Firebase rules to be published.' : er.message; }
+  renderLeagues();
+});
 function render() {
+  renderLeagues();
   const el = $('friendsout'); if (!el) return;
   const A = window.CCAccount?.state;
   const badge = $('friendsbadge');

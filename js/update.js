@@ -2,6 +2,7 @@
 // When you publish a change: bump VERSION in sw.js, and put a line about it in NOTES below.
 (function () {
   const NOTES = {
+    'chess-coach-v28': 'New: retry your mistakes from a replay, import games from Chess.com or Lichess, a weekly coach report, Guess the move with famous games, an endgame trainer, board themes you unlock with badges, and tournaments with friends.',
     'chess-coach-v27': 'Your profile now shows only the badges you\u2019ve earned, with the rest under a \u201cstill to collect\u201d arrow. The computer learns from games people win.',
     'chess-coach-v26': 'The computer now learns from games people win: it favours opening moves that win, and shows how often each popular move won. The coach voice is gone.',
     'chess-coach-v25': 'The coach voice is gone. The coach opens on a clean start after a refresh, and it now learns what people play from everyone\u2019s games.',

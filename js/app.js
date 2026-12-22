@@ -65,7 +65,13 @@ const ENDINGS = [
   { id: 'krk', name: 'King and rook vs king', fen: '4k3/8/8/8/8/8/8/R3K3 w - - 0 1',
     how: 'Cut the king off with the rook, walk your king in front of the enemy king (opposition), then check along the edge.' },
   { id: 'rr', name: 'Two-rook ladder', fen: '6k1/8/8/8/8/8/8/RR2K3 w - - 0 1',
-    how: 'The rooks take turns checking, one rank at a time, like climbing a ladder, until the king hits the edge.' }
+    how: 'The rooks take turns checking, one rank at a time, like climbing a ladder, until the king hits the edge.' },
+  { id: 'kp1', name: 'King and pawn: king in front', fen: '4k3/8/8/4K3/4P3/8/8/8 w - - 0 1', goal: 'promote',
+    how: 'Walk your king in front of the pawn first, and take the opposition (kings face each other with one square between, and it\u2019s their move). Then push. Goal: make a queen the coach can\u2019t take.' },
+  { id: 'kp2', name: 'King and pawn: the spare move', fen: '8/8/3k4/8/3K4/8/3P4/8 w - - 0 1', goal: 'promote',
+    how: 'The kings face each other and it\u2019s your move, which is bad. A small pawn step passes the move back, so you win the opposition. Goal: make a queen the coach can\u2019t take.' },
+  { id: 'lucena', name: 'Rook ending: build a bridge', fen: '1K6/1P1k4/8/8/8/8/r7/2R5 w - - 0 1', goal: 'promote',
+    how: 'The famous Lucena position. Bring your rook to the 4th rank, walk the king out, and when the checks come, block with the rook (the bridge). Goal: make a queen the coach can\u2019t take.' }
 ];
 const TRAPS = [
   { id: 'fool', name: 'Fool\u2019s mate', moves: 'f3 e5 g4 Qh4#', notes: ['White weakens the king\u2019s diagonal. Never push this pawn so early.', 'Black opens a path for the queen.', 'A second weakening move. The e1\u2013h4 diagonal is wide open.', 'Checkmate in two moves. Nothing can block or take the queen.'] },
@@ -280,6 +286,7 @@ function afterChange() {
   if (!st) ensureAnalysis();
   else if (S.moves.length) cache.set(key(), { score: st === 'checkmate' ? -E.MATE : 0, best: '', pv: [], over: st });
   if (((S.mode === 'play' && (st || S.ended)) || (S.mode === 'online' && ON.game && ON.game.status === 'over')) && S.moves.length) startPostReview();
+  if (S.mode === 'drill' && !S.ended && drillPromoted()) { S.ended = true; save(); renderCoach(); }
   if (!st && !S.ended && pos.side === computerSide()) {
     thinking = true; renderCoach();
     const g = gen, k = key();
@@ -627,6 +634,7 @@ function renderCoachInner() {
   $('hintsrow').hidden = S.mode !== 'free';
   if (S.mode === 'play') {
     if (S.botStyle) out.push(`<section class="card drillinfo"><span class="lbl">\u{1F916} Practice bot</span><h3>Playing like ${esc(S.botStyle.name)}</h3><p class="muted">Learned from your ${S.botStyle.games} game${S.botStyle.games === 1 ? '' : 's'} together: ${esc(botAbout(S.botStyle))}. It replays their favourite opening moves.</p></section>`);
+    if (S.retry) out.push(`<section class="card drillinfo"><span class="lbl">\u21BA Retry the moment</span><h3>Move ${S.retry.move}: last time you played ${esc(S.retry.san)}</h3><p class="muted">That was ${S.retry.label === 'Missed mate' ? 'a missed mate' : 'a ' + esc(S.retry.label.toLowerCase())}. Find something better, then play the game out against the computer.</p></section>`);
     if (quietGame()) out.push(`<section class="card"><p>No hints while you play. Play your own moves; when the game ends, the coach goes through it with you and shows what to learn.</p>${S.moves.length ? '<div class="row endrow"><button type="button" id="endgame">End game and review</button></div>' : ''}</section>`);
     $('coach').innerHTML = out.join('');
     drawArrows(); renderEval(); return;
@@ -670,8 +678,8 @@ function renderCoachInner() {
     const opp = S.mode === 'live' && pos.side !== S.user;
     if (showSuggestion() || opp) { const d = poolFor(pos, S.moves.length); if (d && d !== 'wait' && d.n) out.push(poolHtml(pos, d, opp)); }
   }
-  if (st && S.mode === 'drill') {
-    const won = st === 'checkmate' && pos.side !== S.user;
+  if ((st || S.ended) && S.mode === 'drill') {
+    const won = (st === 'checkmate' && pos.side !== S.user) || (S.ended && drillPromoted());
     if (won) { try { const d = JSON.parse(localStorage.getItem('cc-drills') || '{}'); if (!d[S.drill]) { d[S.drill] = Date.now(); localStorage.setItem('cc-drills', JSON.stringify(d)); window.CCAccount?.changed?.(); setTimeout(() => window.CCBadgeCheck?.(), 300); } } catch (e) {} }
     out.push(`<section class="card ${won ? 'fb great' : 'fb meh'}"><h3>${won ? 'You did it!' : 'Not quite'}</h3><p>${won ? 'That\u2019s the pattern. Try the next one, or play it again from the start.' : 'The coach escaped. Reset and try again; turn on the suggestion if you get stuck.'}</p><button type="button" id="retry">Try again</button></section>`);
   }
@@ -750,7 +758,7 @@ function renderMoves() {
 function newGame(start = E.START) {
   rvStop(); ON.id = null; ON.game = null; S.timeout = null;
   clockReset(S.mode === 'play' ? tcGet('play') : null);
-  resetJobs(); editing = null; S.fromShot = false; S.ended = false; postKey = ''; $('postgame').innerHTML = ''; S.start = start; S.moves = []; S.demo = null; rebuild();
+  resetJobs(); editing = null; S.fromShot = false; S.ended = false; S.retry = null; postKey = ''; $('postgame').innerHTML = ''; S.start = start; S.moves = []; S.demo = null; rebuild();
   if (S.mode === 'play') S.flip = S.user === 1;
   showEditor(false); afterChange();
 }
@@ -799,10 +807,17 @@ function setTab(t) {
 document.querySelectorAll('[role=tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
 
 // ================= drills & demos =================
+// endgame goal: you just made a queen and the coach can't take it at once
+function drillPromoted() {
+  const d = ENDINGS.find(p => p.id === S.drill); if (!d || d.goal !== 'promote') return false;
+  const u = S.moves[S.moves.length - 1]; if (!u || u.length < 5 || pos.side === S.user) return false;
+  if (pos.status() === 'stalemate') return false;
+  const to = u.slice(2, 4); return !pos.legal().some(m => pos.uci(m).slice(2, 4) === to);
+}
 function startDrill(id) {
   const d = PATTERNS.find(p => p.id === id) || ENDINGS.find(p => p.id === id); if (!d) return;
   resetJobs(); editing = null; showEditor(false);
-  S.mode = 'drill'; S.drill = id; S.demo = null; S.start = d.fen; S.moves = []; rebuild();
+  S.mode = 'drill'; S.drill = id; S.demo = null; S.ended = false; S.start = d.fen; S.moves = []; rebuild();
   S.user = pos.side; S.flip = pos.side === 1;
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', 'false'));
   $('playopts').hidden = true;
@@ -854,7 +869,8 @@ function renderLibrary() {
       <details><summary>Show the ${p.n} step${p.n > 1 ? 's' : ''}</summary><ol class="steps">${(p.steps || []).map((s, i) => { const mv = (p.line || '').split(' ')[i * 2]; const rep = (p.line || '').split(' ')[i * 2 + 1]; return `<li><strong>${esc(mv || '')}</strong> ${esc(s)}${rep ? ` <span class="muted">They answer ${esc(rep)}.</span>` : ''}</li>`; }).join('')}</ol></details>
       <div class="row"><button type="button" data-drill="${p.id}">Try it (mate in ${p.n})</button><button type="button" data-demo="p:${p.id}">Watch the steps</button></div></div></article>`).join('');
   }).join('');
-  $('endings').innerHTML = ENDINGS.map(p => `<article class="pat"><div class="mini">${miniBoard(p.fen)}</div><div><h3>${esc(p.name)}</h3><p>${esc(p.how)}</p><button type="button" data-drill="${p.id}">Practise against the coach</button></div></article>`).join('');
+  let doneE = {}; try { doneE = JSON.parse(localStorage.getItem('cc-drills') || '{}'); } catch (e) {}
+  $('endings').innerHTML = `<p class="small muted">${ENDINGS.filter(p => doneE[p.id]).length} of ${ENDINGS.length} endings won</p>` + ENDINGS.map(p => `<article class="pat"><div class="mini">${miniBoard(p.fen)}</div><div><h3>${doneE[p.id] ? '\u2705 ' : ''}${esc(p.name)}</h3><p>${esc(p.how)}</p><button type="button" data-drill="${p.id}">Practise against the coach</button></div></article>`).join('');
   $('traps').innerHTML = TRAPS.map(t => `<article class="trap"><h3>${esc(t.name)}</h3><p class="muted">${esc(t.moves.split(' ').length)} moves</p><button type="button" data-demo="${t.id}">Watch it step by step</button></article>`).join('');
 }
 function miniBoard(fen) {
@@ -1316,14 +1332,16 @@ function saveReview(r) {
   if (window.CCHistory) window.CCHistory.store(list); else { try { localStorage.setItem('cc-reviews', JSON.stringify(list.slice(0, 60))); } catch (e) {} window.CCAccount?.changed(); }
 }
 function reviewProgress(f) { const el = $('revprog'); el.hidden = f >= 1; $('revbar').style.width = Math.round(f * 100) + '%'; $('revpct').textContent = `Analysing every move\u2026 ${Math.round(f * 100)}%`; }
-function startReview(start, moves, color) {
-  if (review.running) return;
-  if (!moves.length) { $('revmsg').textContent = 'There are no moves to review yet.'; return; }
+function startReview(start, moves, color, meta, done) {
+  if (review.running) return false;
+  if (!moves.length) { $('revmsg').textContent = 'There are no moves to review yet.'; return false; }
   $('revmsg').textContent = ''; $('revout').innerHTML = ''; reviewProgress(0);
   analyseLine(start, moves, () => {
-    const r = summarise(start, moves, color); r.kind = 'pasted'; review.result = r; saveReview(r);
-    renderReview(r); renderPatterns();
+    const r = summarise(start, moves, color); r.kind = 'pasted'; if (meta) Object.assign(r, meta, { result: meta.result || r.result }); review.result = r; saveReview(r);
+    renderReview(r); renderPatterns(); renderPuzzleLists();
+    if (done) done(r);
   });
+  return true;
 }
 function bars(obj, labels, tone) {
   const max = Math.max(1, ...Object.values(obj));
@@ -1481,7 +1499,7 @@ function renderRV() {
     const label = `${p.full}${p.side ? '\u2026' : '.'} ${m ? p.san(m) : ''}`;
     if (c) {
       const g = GRADE[c.label] || ['', c.label];
-      info = `<p class="rp-move"><span class="lab c-${g[1]}">${esc(c.label)}</span> ${esc(label)}</p>${c.why ? `<p>${esc(c.why)}</p>` : c.label === 'Best' ? '<p class="muted">The move the coach would play.</p>' : c.bestSan ? `<p class="muted">${c.label === 'Good' ? 'Fine.' : 'Not the best.'} ${esc(c.bestSan)} was ${c.label === 'Good' ? 'slightly ' : ''}better.</p>` : ''}${c.best && c.best !== c.uci && c.label !== 'Best' ? `<p class="small">Green arrow: the better move, ${esc(c.bestSan)}.</p>` : ''}`;
+      info = `<p class="rp-move"><span class="lab c-${g[1]}">${esc(c.label)}</span> ${esc(label)}</p>${c.why ? `<p>${esc(c.why)}</p>` : c.label === 'Best' ? '<p class="muted">The move the coach would play.</p>' : c.bestSan ? `<p class="muted">${c.label === 'Good' ? 'Fine.' : 'Not the best.'} ${esc(c.bestSan)} was ${c.label === 'Good' ? 'slightly ' : ''}better.</p>` : ''}${c.best && c.best !== c.uci && c.label !== 'Best' ? `<p class="small">Green arrow: the better move, ${esc(c.bestSan)}.</p>` : ''}${['Inaccuracy', 'Mistake', 'Blunder', 'Missed mate'].includes(c.label) ? '<button type="button" data-rv="retry" class="primary">\u21BA Retry this moment</button>' : ''}`;
     } else info = `<p class="rp-move"><span class="muted">Opponent</span> ${esc(label)}</p>`;
   }
   const p0 = new E.Pos(r.start);
@@ -1526,7 +1544,19 @@ $('coach').addEventListener('click', e => {
   else if (a === 'next') rvGo(S.moves.length + 1);
   else if (a === 'exit') { setMode('play'); }
   else if (a === 'again') { setMode('play'); }
+  else if (a === 'retry') retryMoment(S.moves.length);
 });
+// play on from the position before one of your mistakes, against the computer
+function retryMoment(n) {
+  const r = RV.r, c = RV.byN.get(n); if (!r || !c) return;
+  const p = new E.Pos(r.start); for (const u of r.moves.slice(0, n - 1)) p.make(p.fromUci(u));
+  S.botStyle = null; S.user = r.color; S.mode = 'play';
+  document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mode === 'play')));
+  $('playopts').hidden = false;
+  newGame(p.fen());
+  S.retry = { san: c.san, label: c.label, move: p.full }; S.flip = r.color === 1;
+  setTab('play'); afterChange(); boardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
 function oppName() { const g = ON.game; return g ? (S.user ? g.whiteName : g.blackName) || 'Your friend' : ''; }
 function onlineResultText() {
   const g = ON.game; if (!g) return '';
@@ -1686,7 +1716,52 @@ function startPostReview() {
   };
   step(0);
 }
+// ---- weekly coach report: this week against last week ----
+function weeklyReport() {
+  const DAY = 864e5, now = Date.now(), list = loadReviews().filter(g => g.ts && g.items);
+  const wk = list.filter(g => now - g.ts < 7 * DAY), prev = list.filter(g => now - g.ts >= 7 * DAY && now - g.ts < 14 * DAY);
+  if (!wk.length) return null;
+  const avg = (l, f) => l.length ? l.reduce((a, g) => a + f(g), 0) / l.length : null;
+  const acc = avg(wk, g => g.accuracy), pacc = avg(prev, g => g.accuracy);
+  const bl = avg(wk, g => (g.counts?.Blunder || 0) + (g.counts?.['Missed mate'] || 0)), pbl = avg(prev, g => (g.counts?.Blunder || 0) + (g.counts?.['Missed mate'] || 0));
+  const wins = wk.filter(g => /^(you )?won/i.test(g.result || '')).length;
+  const cats = {}; for (const g of wk) for (const k in (g.cats || {})) cats[k] = (cats[k] || 0) + g.cats[k];
+  const top = Object.keys(cats).sort((a, b) => cats[b] - cats[a]);
+  const phases = { opening: 0, middle: 0, end: 0 }; for (const g of wk) for (const k in (g.phases || {})) phases[k] += g.phases[k];
+  const weakPhase = Object.keys(phases).sort((a, b) => phases[b] - phases[a])[0];
+  const better = [];
+  if (pacc != null && acc > pacc + 1) better.push(`Your accuracy went up from ${Math.round(pacc)}% to ${Math.round(acc)}%.`);
+  if (pbl != null && bl < pbl - 0.2) better.push(`Fewer big mistakes: ${bl.toFixed(1)} a game, down from ${pbl.toFixed(1)}.`);
+  if (wins) better.push(`You won ${wins} of ${wk.length} game${wk.length === 1 ? '' : 's'}.`);
+  if (!better.length) better.push(pacc == null ? `You played ${wk.length} game${wk.length === 1 ? '' : 's'} this week. Next week the coach can compare.` : `Accuracy ${Math.round(acc)}% this week (${Math.round(pacc)}% last week). Keep going.`);
+  const practise = [];
+  if (top[0]) practise.push({ text: CATS[top[0]].tip, btn: '<button type="button" data-wk="mine">Fix your own mistakes</button>' });
+  if (weakPhase === 'opening' && phases.opening) practise.push({ text: 'Most of your mistakes come in the opening. Drill the lines where you go wrong.', btn: '<button type="button" data-wk="open">Opening trainer</button>' });
+  else if (weakPhase === 'end' && phases.end) practise.push({ text: 'Most of your mistakes come in the endgame. Win the basic endings against the computer.', btn: '<button type="button" data-wk="end">Endgame trainer</button>' });
+  else practise.push({ text: 'Most of your mistakes come in the middlegame. Every move, check what your opponent is threatening first.', btn: '<button type="button" data-wk="daily">Daily challenge</button>' });
+  if (top[1]) practise.push({ text: CATS[top[1]].tip, btn: '' });
+  if (practise.length < 3) practise.push({ text: 'Play one longer game against the computer on Hard and review it slowly.', btn: '<button type="button" data-wk="play">Play the computer</button>' });
+  return { games: wk.length, acc: Math.round(acc), pacc: pacc == null ? null : Math.round(pacc), better, worst: top[0] ? `${CATS[top[0]].name} (${cats[top[0]]} time${cats[top[0]] === 1 ? '' : 's'})` : 'None worth mentioning', practise: practise.slice(0, 3) };
+}
+function renderWeekly() {
+  const el = $('weekout'); if (!el) return;
+  const w = weeklyReport();
+  if (!w) { el.innerHTML = ''; return; }
+  el.innerHTML = `<section class="card week"><span class="lbl">\u{1F4C5} Your weekly coach report</span><h3>${w.games} game${w.games === 1 ? '' : 's'} this week \u00b7 ${w.acc}% accuracy${w.pacc != null ? ` <small class="${w.acc >= w.pacc ? 'good' : 'bad'}">${w.acc >= w.pacc ? '\u25B2' : '\u25BC'} ${Math.abs(w.acc - w.pacc)}</small>` : ''}</h3>
+    <p class="small"><b>What got better</b></p><ul>${w.better.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+    <p class="small"><b>Your most common mistake</b><br>${esc(w.worst)}</p>
+    <p class="small"><b>Three things to practise next week</b></p><ol class="wkpr">${w.practise.map(x => `<li>${esc(x.text)} ${x.btn}</li>`).join('')}</ol></section>`;
+}
+$('weekout').addEventListener('click', e => {
+  const b = e.target.closest('[data-wk]'); if (!b) return;
+  const a = b.dataset.wk;
+  if (a === 'play') { setMode('play'); setTab('play'); return; }
+  setTab('mates');
+  const id = { mine: 'mypuzzles', open: 'openingsout', end: 'endings', daily: 'dailyout' }[a];
+  setTimeout(() => $(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+});
 function renderPatterns() {
+  renderWeekly();
   const list = loadReviews();
   if (!list.length) { $('patternsout').innerHTML = '<p class="muted">Review a game to start building your profile. After a few games you\u2019ll see which mistakes you repeat.</p>'; return; }
   const cats = {}, phases = { opening: 0, middle: 0, end: 0 }, counts = { Blunder: 0, Mistake: 0, 'Missed mate': 0 };
@@ -1715,6 +1790,72 @@ $('revboard').addEventListener('click', () => {
   startReview(S.start, S.moves.slice(), color);
 });
 renderPatterns();
+
+// ================= import games from Chess.com / Lichess =================
+const IMP = { site: localStorage.getItem('cc-imp-site') || 'chesscom', games: [] };
+const impDone = () => { try { return JSON.parse(localStorage.getItem('cc-imported') || '{}'); } catch (e) { return {}; } };
+function impSiteButtons() { document.querySelectorAll('[data-impsite]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.impsite === IMP.site))); }
+document.querySelectorAll('[data-impsite]').forEach(b => b.addEventListener('click', () => { IMP.site = b.dataset.impsite; localStorage.setItem('cc-imp-site', IMP.site); impSiteButtons(); }));
+$('impuser').value = localStorage.getItem('cc-imp-user') || '';
+impSiteButtons();
+async function fetchChessCom(user) {
+  const base = `https://api.chess.com/pub/player/${encodeURIComponent(user.toLowerCase())}/games/archives`;
+  const a = await fetch(base); if (a.status === 404) throw new Error('No Chess.com player with that username.'); if (!a.ok) throw new Error('Chess.com didn\u2019t answer. Try again in a minute.');
+  const months = ((await a.json()).archives || []).slice(-2).reverse();
+  let games = [];
+  for (const url of months) { const r = await fetch(url); if (!r.ok) continue; games = games.concat(((await r.json()).games || []).reverse()); if (games.length >= 15) break; }
+  return games.filter(g => g.rules === 'chess' && g.pgn).slice(0, 15).map(g => {
+    const me = g.white.username.toLowerCase() === user.toLowerCase() ? 0 : 1, mine = me ? g.black : g.white, opp = me ? g.white : g.black;
+    const res = mine.result === 'win' ? 'Won' : ['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient'].includes(mine.result) ? 'Draw' : 'Lost';
+    return { id: 'c:' + (g.uuid || g.url), pgn: g.pgn, color: me, opp: opp.username, result: res === 'Draw' ? 'Draw' : `${res}${opp.result === 'checkmated' || mine.result === 'checkmated' ? ' by checkmate' : mine.result === 'timeout' || opp.result === 'timeout' ? ' on time' : mine.result === 'resigned' || opp.result === 'resigned' ? ' by resignation' : ''}`, when: g.end_time * 1000, tc: g.time_class || '' };
+  });
+}
+async function fetchLichess(user) {
+  const r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(user)}?max=15&pgnInJson=true&perfType=ultraBullet,bullet,blitz,rapid,classical,correspondence`, { headers: { Accept: 'application/x-ndjson' } });
+  if (r.status === 404) throw new Error('No Lichess player with that username.'); if (!r.ok) throw new Error('Lichess didn\u2019t answer. Try again in a minute.');
+  const lines = (await r.text()).split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return null; } }).filter(Boolean);
+  return lines.filter(g => g.variant === 'standard' && g.pgn).map(g => {
+    const wn = (g.players.white.user || {}).name || 'Anonymous', bn = (g.players.black.user || {}).name || 'Anonymous';
+    const me = wn.toLowerCase() === user.toLowerCase() ? 0 : 1, myc = me ? 'black' : 'white';
+    const how = { mate: ' by checkmate', resign: ' by resignation', outoftime: ' on time', timeout: ' on time' }[g.status] || '';
+    return { id: 'l:' + g.id, pgn: g.pgn, color: me, opp: me ? wn : bn, result: !g.winner ? 'Draw' : (g.winner === myc ? 'Won' : 'Lost') + how, when: g.createdAt, tc: g.speed || '' };
+  });
+}
+function renderImports() {
+  const done = impDone();
+  $('implist').innerHTML = IMP.games.length ? `<ul class="implist">${IMP.games.map((g, i) => `<li><span><b>${g.color ? '\u265A' : '\u2654'} vs ${esc(g.opp)}</b><small class="muted">${esc(g.result)}${g.tc ? ' \u00b7 ' + esc(g.tc) : ''} \u00b7 ${new Date(g.when).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</small></span>${done[g.id] ? '<button type="button" disabled>\u2713 Reviewed</button>' : `<button type="button" data-imp="${i}">Review</button>`}</li>`).join('')}</ul>${IMP.games.some(g => !done[g.id]) ? '<button type="button" id="impall">Review all new games</button>' : ''}` : '';
+}
+function reviewImport(i, then) {
+  const g = IMP.games[i]; if (!g) return;
+  const pg = parseGame(g.pgn);
+  if (pg.error) { $('impmsg').textContent = `Couldn\u2019t read your game vs ${g.opp}: ${pg.error}`; if (then) setTimeout(then, 1500); return; }
+  const site = g.id[0] === 'c' ? 'Chess.com' : 'Lichess';
+  const ok = startReview(pg.start, pg.moves, g.color, { kind: 'import', opp: `${g.opp} (${site})`, result: g.result, tc: g.tc }, () => {
+    const d = impDone(); d[g.id] = Date.now(); try { localStorage.setItem('cc-imported', JSON.stringify(d)); } catch (e) {}
+    try { window.CCPool?.contribute(pg.start, pg.moves, E, { onlySide: g.color, winner: resultWinner(g.result, g.color) }); } catch (e) {}
+    renderImports(); if (then) then();
+  });
+  if (!ok) $('impmsg').textContent = 'The coach is still busy with another review. Try again in a moment.';
+  else $('impmsg').textContent = `Reviewing your game vs ${g.opp}\u2026`;
+}
+$('implist').addEventListener('click', e => {
+  const b = e.target.closest('[data-imp]'); if (b) { reviewImport(+b.dataset.imp); return; }
+  if (e.target.id === 'impall') {
+    const todo = IMP.games.map((g, i) => i).filter(i => !impDone()[IMP.games[i].id]);
+    const next = () => { const i = todo.shift(); if (i == null) { $('impmsg').textContent = 'All your new games are reviewed. Your patterns, puzzles and progress are updated.'; return; } reviewImport(i, next); };
+    next();
+  }
+});
+$('impform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const user = $('impuser').value.trim(); if (!/^[\w-]{2,30}$/.test(user)) { $('impmsg').textContent = 'Type your username first.'; return; }
+  localStorage.setItem('cc-imp-user', user); $('impmsg').textContent = 'Looking for your games\u2026'; $('implist').innerHTML = '';
+  try {
+    IMP.games = IMP.site === 'lichess' ? await fetchLichess(user) : await fetchChessCom(user);
+    $('impmsg').textContent = IMP.games.length ? `Found your last ${IMP.games.length} games. Pick one to review, or review them all.` : 'No standard games found for that username yet.';
+    renderImports();
+  } catch (er) { $('impmsg').textContent = er.message && !/fetch/i.test(er.message) ? er.message : 'Couldn\u2019t reach the site. Check your connection and try again.'; }
+});
 
 // ================= puzzles: your own mistakes + the daily challenge =================
 const PZ = { kind: '', list: [], i: 0, tries: 0, t0: 0, solved: false, failed: false, wrong: '', hint: false, locked: false };
@@ -1775,6 +1916,7 @@ function startPuzzle(kind, list, i = 0) {
 }
 function puzzleMoved() {
   const z = PZ.list[PZ.i]; const u = S.moves[S.moves.length - 1];
+  if (PZ.kind === 'guess') { guessMoved(z, u); return; }
   if (z.line) {
     if ((pos.side ^ 1) !== S.user) return; // the coach's move in the line
     const idx = S.moves.length - 1;
@@ -1798,6 +1940,57 @@ function puzzleMoved() {
   if (PZ.kind === 'daily' && PZ.tries >= 3) { PZ.failed = true; finishPuzzle(false); }
   setTimeout(() => { if (S.mode !== 'puzzle') return; S.moves = []; rebuild(); PZ.locked = false; afterChange(); }, 700);
 }
+// ---- guess the move: play through a famous game as the winner ----
+const guessLoad = () => { try { return JSON.parse(localStorage.getItem('cc-guess') || '{}') || {}; } catch (e) { return {}; } };
+function famousList() {
+  return (window.CC_FAMOUS || []).map(f => { const g = parseGame(f.pgn); return g.error ? null : { ...f, fen: E.START, line: g.moves, color: f.side, best: [g.moves[g.moves.length - 1]], max: 3 * g.moves.filter((x, i) => i % 2 === f.side).length }; }).filter(Boolean);
+}
+function startGuess(id) {
+  const list = famousList(), i = list.findIndex(f => f.id === id); if (i < 0) return;
+  PZ.score = 0; PZ.last = null; PZ.auto = false;
+  startPuzzle('guess', list, i);
+}
+function guessMoved(z, u) {
+  if ((pos.side ^ 1) !== S.user) return; // the other side's move in the game
+  const idx = S.moves.length - 1;
+  const p0 = new E.Pos(z.fen); for (const x of S.moves.slice(0, -1)) p0.make(p0.fromUci(x));
+  if (PZ.auto || u === z.line[idx]) {
+    const san = p0.san(p0.fromUci(z.line[idx]));
+    const pts = PZ.auto ? 0 : PZ.tries === 0 && !PZ.hint ? 3 : 1;
+    PZ.score += pts; PZ.last = { ok: !PZ.auto, pts, san }; PZ.auto = false; PZ.tries = 0; PZ.hint = false; PZ.wrong = '';
+    if (S.moves.length >= z.line.length) {
+      PZ.solved = true; const o = guessLoad(); o[z.id] = Math.max(o[z.id] || 0, PZ.score); try { localStorage.setItem('cc-guess', JSON.stringify(o)); } catch (e) {} window.CCAccount?.changed?.();
+      renderPuzzleLists(); return;
+    }
+    PZ.locked = true; setTimeout(() => { if (S.mode !== 'puzzle' || PZ.kind !== 'guess') return; PZ.locked = false; const m = pos.fromUci(z.line[S.moves.length]); if (m) doMove(m); }, 650);
+    return;
+  }
+  const mm = p0.fromUci(u); PZ.tries++; PZ.wrong = mm ? p0.san(mm) : u; PZ.last = null; PZ.locked = true;
+  setTimeout(() => {
+    if (S.mode !== 'puzzle') return; S.moves.pop(); rebuild(); PZ.locked = false;
+    if (PZ.tries >= 2) guessReveal(); else afterChange();
+  }, 700);
+}
+function guessReveal() { const z = PZ.list[PZ.i]; const m = pos.fromUci(z.line[S.moves.length]); if (!m) return; PZ.auto = true; doMove(m); }
+function renderGuess(z) {
+  const who = z.side ? z.black : z.white, done = S.moves.filter((x, i) => i % 2 === z.side).length, total = z.line.filter((x, i) => i % 2 === z.side).length;
+  let h = `<section class="card drillinfo"><span class="lbl">\u{1F3AF} Guess the move \u00b7 ${esc(z.name)} (${z.year})</span><h3>You are ${esc(who)}, playing ${z.side ? 'Black' : 'White'}</h3><p class="muted">${esc(z.story)} Find each move ${esc(who.split(' ').pop())} played: 3 points first try, 1 point on the second try or after a hint.</p><p><b>Score ${PZ.score}</b> <span class="muted">of ${z.max} \u00b7 move ${Math.min(done + 1, total)} of ${total}</span></p></section>`;
+  if (PZ.solved) {
+    const best = guessLoad()[z.id] || PZ.score, pct = Math.round(PZ.score * 100 / z.max);
+    h += `<section class="card fb great"><h3>Game over: ${PZ.score} of ${z.max} points (${pct}%)</h3><p>${pct >= 70 ? 'You think like a master.' : pct >= 40 ? 'Good instincts. Play it again and beat your score.' : 'These players were brilliant. Try again now you know the ideas.'} Your best: ${best}.</p><div class="row"><button type="button" class="primary" id="gsagain">Play it again</button><button type="button" id="pzback">More games</button></div></section>`;
+    return h;
+  }
+  if (PZ.last) h += `<section class="card fb ${PZ.last.ok ? 'great' : 'meh'}"><p>${PZ.last.ok ? `\u2713 Yes, ${esc(PZ.last.san)}! +${PZ.last.pts}` : `${esc(who.split(' ').pop())} played <b>${esc(PZ.last.san)}</b>.`}</p></section>`;
+  if (PZ.wrong) h += `<section class="card fb meh"><p><b>${esc(PZ.wrong)}</b> isn\u2019t what was played. One more try for 1 point.</p></section>`;
+  h += `<section class="card"><div class="row">${!PZ.hint ? '<button type="button" id="gshint">Hint (1 point)</button>' : `<p>${esc(puzzleHintText(z))}</p>`}<button type="button" id="gsshow">Show the move</button><button type="button" id="pzback">Stop</button></div></section>`;
+  return h;
+}
+function renderGuessList() {
+  const el = $('guessout'); if (!el) return;
+  const best = guessLoad();
+  el.innerHTML = famousList().map(f => `<article class="opline"><div><b>${esc(f.name)}</b> <span class="small muted">${esc(f.white)} vs ${esc(f.black)}, ${f.year} \u00b7 you play ${f.side ? 'Black' : 'White'}</span><p class="small">${best[f.id] != null ? `Your best: ${best[f.id]} of ${f.max}` : esc(f.story)}</p></div><button type="button" data-guess="${f.id}">${best[f.id] != null ? 'Play again' : 'Play'}</button></article>`).join('');
+}
+document.addEventListener('click', e => { const g = e.target.closest('[data-guess]'); if (g) startGuess(g.dataset.guess); });
 function finishPuzzle(ok) {
   const z = PZ.list[PZ.i];
   if (PZ.kind === 'mine' || PZ.kind === 'line') { const o = pzLoad(); o.solved = o.solved || {}; o.failed = o.failed || {}; if (ok && !PZ.failed) o.solved[z.id] = Date.now(); else o.failed[z.id] = (o.failed[z.id] || 0) + 1; o.count = (o.count || 0) + (ok && !PZ.failed ? 1 : 0); pzSave(o); }
@@ -1812,6 +2005,7 @@ function puzzleHintText(z) {
 }
 function renderPuzzle() {
   const z = PZ.list[PZ.i]; if (!z) return;
+  if (PZ.kind === 'guess') { $('coach').innerHTML = renderGuess(z); return; }
   const side = new E.Pos(z.fen).side ? 'Black' : 'White';
   let h = '';
   if (PZ.kind === 'daily') h += `<section class="card drillinfo"><span class="lbl">Daily challenge \u00b7 ${esc(z.date)}</span><h3>${side} to play and win</h3><p class="muted">Same puzzle for everyone today. You get 3 tries; your friends see how you did.</p></section>`;
@@ -1833,6 +2027,9 @@ $('coach').addEventListener('click', e => {
   const id = e.target.id;
   if (id === 'pzhint') { PZ.hint = true; if (PZ.kind === 'daily') PZ.tries = Math.max(PZ.tries, 1); renderCoach(); }
   else if (id === 'pzshow') { PZ.failed = true; finishPuzzle(false); afterChange(); }
+  else if (id === 'gshint') { PZ.hint = true; renderCoach(); }
+  else if (id === 'gsshow') { if (!PZ.locked) guessReveal(); }
+  else if (id === 'gsagain') startGuess(PZ.list[PZ.i].id);
   else if (id === 'pzgive') { PZ.failed = true; finishPuzzle(false); afterChange(); }
   else if (id === 'pznext') startPuzzle(PZ.kind, PZ.list, PZ.i + 1);
   else if (id === 'pzagain') startPuzzle(PZ.kind, PZ.list, PZ.i);
@@ -1840,6 +2037,7 @@ $('coach').addEventListener('click', e => {
 });
 function renderPuzzleLists() {
   try { renderOpenings(); } catch (e) {}
+  try { renderGuessList(); } catch (e) {}
   const dz = dailyPuzzle(), d = dailyLoad(), done = dz && d.results && d.results[dz.date];
   if ($('dailyout') && dz) {
     $('dailyout').innerHTML = `<article class="pat daily"><div class="mini">${miniBoard(dz.fen)}</div><div><h3>${new E.Pos(dz.fen).side ? 'Black' : 'White'} to play and win</h3>

@@ -81,6 +81,34 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid in resource.data.players && resource.data.status == 'invited';
     }
     // shared move pool: anonymous counts of moves played in each opening position
+    // friend tournaments: a points table built from finished games between members
+    match /tournaments/{tid} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && request.resource.data.owner == request.auth.uid
+        && request.auth.uid in request.resource.data.members
+        && request.resource.data.members.size() <= 12
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40;
+      allow update: if signedIn() && resource.data.owner == request.auth.uid
+        && request.resource.data.owner == resource.data.owner
+        && request.auth.uid in request.resource.data.members
+        && request.resource.data.members.size() <= 12;
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+
+      function leagueResult(tid, gid) {
+        let t = get(/databases/$(database)/documents/tournaments/$(tid)).data;
+        let g = get(/databases/$(database)/documents/games/$(gid)).data;
+        return request.auth.uid in t.members && g.status == 'over' && request.auth.uid in g.players
+          && g.white in t.members && g.black in t.members
+          && g.result in ['1-0', '0-1', '1/2-1/2']
+          && request.resource.data.keys().hasOnly(['white', 'black', 'whiteName', 'blackName', 'result', 'at'])
+          && request.resource.data.white == g.white && request.resource.data.black == g.black
+          && request.resource.data.result == g.result && request.resource.data.at == request.time;
+      }
+      match /results/{gid} {
+        allow read: if signedIn() && request.auth.uid in get(/databases/$(database)/documents/tournaments/$(tid)).data.members;
+        allow create: if signedIn() && leagueResult(tid, gid);
+      }
+    }
     match /pool/{pos} {
       allow read: if signedIn();
       allow create: if signedIn() && pos.size() < 120
