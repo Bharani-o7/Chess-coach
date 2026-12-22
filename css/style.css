@@ -352,7 +352,6 @@ dialog#iosinstall button{width:100%;margin-top:6px}
 .badgegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}.badgegrid>p{grid-column:1/-1;margin:0}
 .badge{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;padding:12px 8px;border-radius:12px;border:1px solid var(--line);background:#0002;opacity:.45;filter:grayscale(1)}
 .badge.on{opacity:1;filter:none;border-color:#e9c48a66;background:#e9c48a12}.badge .bi{font-size:28px}.badge b{font-size:13px}.badge small{font-size:11px;color:var(--mute)}
-#voice[aria-pressed=true]{border-color:#e9c48a;color:#e9c48a;background:#e9c48a22}
 .oprep{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}.opitem{display:flex;flex-direction:column;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#0002}
 .opline{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px}.opline p{margin:4px 0 0}.opline .bad{color:#ff8a80}
-.voicerow{margin:6px 0 0 15px;font-size:13px;color:var(--mute)}.voicerow select{margin-left:6px;font:inherit;color:var(--ink);background:#0003;border:1px solid var(--line);border-radius:8px;padding:4px 6px;max-width:220px}
+

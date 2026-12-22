@@ -106,6 +106,11 @@ function restore(d) {
   }
   S.level = Math.max(0, Math.min(LEVELS.length - 1, S.level | 0));
   if (S.mode === 'review' || S.mode === 'online' || S.mode === 'puzzle' || S.mode === 'watch') S.mode = 'free';
+  // screen watching can't survive a refresh: keep the moves as an entered game, or open a clean start
+  if (S.mode === 'live') {
+    if (S.moves && S.moves.length) S.mode = 'free';
+    else { S.mode = 'play'; S.start = E.START; S.moves = []; S.user = 0; S.flip = false; S.ended = false; S.fromShot = false; }
+  }
   // older saves could hold the starting setup with Black to move (from a screen read as Black): fix it
   if (S.start && S.start !== E.START && S.start.split(' ')[0] === E.START.split(' ')[0] && S.start.split(' ')[1] === 'b') { S.start = E.START; S.moves = []; }
   try { rebuild(); } catch (e) { S.start = E.START; S.moves = []; rebuild(); }
@@ -575,7 +580,7 @@ function feedbackFor(n) {
   }
   return { san, label, tone, text, why, reply, side: p.side };
 }
-function renderCoach() { renderCoachInner(); try { voiceAfter(); } catch (e) {} }
+function renderCoach() { renderCoachInner(); }
 function renderCoachInner() {
   $('undo').disabled = $('new').disabled = S.mode === 'online'; if (S.mode === 'puzzle' || S.mode === 'watch') $('undo').disabled = true;
   const out = [];
@@ -1658,7 +1663,7 @@ function startPostReview() {
       r.kind = S.mode === 'online' ? 'friend' : 'computer';
       r.opp = S.mode === 'online' ? oppName() : S.botStyle ? S.botStyle.name + ' bot' : 'Computer · ' + (LEVELS[Math.min(S.level, LEVELS.length - 1)] || LEVELS[0]).name;
       r.tc = CLK.tc ? tcLabel(CLK.tc) : 'No clock';
-      review.result = r; saveReview(r); try { window.CCPool?.contribute(start, moves, E, { onlySide: color }); } catch (e) {} renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); speakSummary(r); return;
+      review.result = r; saveReview(r); try { window.CCPool?.contribute(start, moves, E, { onlySide: color }); } catch (e) {} renderReview(r, el, true); renderPatterns(); enterReview(r, moves.length); return;
     }
     const kk = rKey(start, moves, n);
     const tick = () => { done++; const pc = Math.round(done / total * 100); const a = $('postpct'), b = $('postbar'); if (a) a.textContent = `The coach is going through your game\u2026 ${pc}%`; if (b) b.style.width = pc + '%'; step(n + 1); };
@@ -1845,69 +1850,6 @@ document.addEventListener('click', e => {
   else if (id === 'pzmine') { const o = pzLoad(); startPuzzle('mine', myPuzzles().filter(z => !(o.solved || {})[z.id]).slice(0, 5), 0); }
   else if (id === 'pzredo') { const o = pzLoad(); startPuzzle('mine', myPuzzles().filter(z => (o.solved || {})[z.id]), 0); }
 });
-
-// ================= coach voice =================
-const VOICE = { on: localStorage.getItem('cc-voice') === 'on', last: '' };
-const PN = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
-function sanWords(s) {
-  if (/^O-O-O/.test(s)) return 'castles queenside' + (s.includes('#') ? ', checkmate' : s.includes('+') ? ', check' : '');
-  if (/^O-O/.test(s)) return 'castles kingside' + (s.includes('#') ? ', checkmate' : s.includes('+') ? ', check' : '');
-  const m = /^([KQRBN])?([a-h]?[1-8]?)(x)?([a-h][1-8])(=([QRBN]))?([+#])?$/.exec(s); if (!m) return s;
-  let w = (m[1] ? PN[m[1]] : 'pawn') + (m[3] ? ' takes ' : ' to ') + m[4];
-  if (m[6]) w += ', promotes to ' + PN[m[6]];
-  if (m[7] === '+') w += ', check'; if (m[7] === '#') w += ', checkmate';
-  return w;
-}
-const speakable = t => String(t || '').replace(/\b(?:O-O-O|O-O|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8](?:=[QRBN])?|[a-h][1-8](?:=[QRBN])?(?=[+#]))[+#]?/g, a => sanWords(a)).replace(/\u2026/g, '. ').replace(/\s+/g, ' ').trim();
-// pick the smoothest voice the device has: "Natural"/"Neural"/online voices first
-function voiceScore(v) {
-  if (!/^en/i.test(v.lang)) return -1;
-  let s = 0; const n = v.name;
-  if (/natural|neural/i.test(n)) s += 60; if (/online/i.test(n)) s += 20;
-  if (/google (us|uk) english/i.test(n)) s += 40; if (/samantha|ava|allison|serena|daniel|karen|moira|aria|jenny|guy|sonia|libby/i.test(n)) s += 25;
-  if (/premium|enhanced/i.test(n)) s += 30; if (/compact|espeak|robot|zarvox|albert|bad news|bells|boing|bubbles|cellos|whisper|wobble|trinoids|jester|organ|superstar/i.test(n)) s -= 80;
-  if (/en-(us|gb)/i.test(v.lang)) s += 5; if (v.localService === false) s += 5;
-  return s;
-}
-function voiceList() { return ('speechSynthesis' in window ? speechSynthesis.getVoices() : []).filter(v => voiceScore(v) >= 0).sort((a, b) => voiceScore(b) - voiceScore(a)); }
-function pickVoice() { const list = voiceList(); const want = localStorage.getItem('cc-voice-name'); return list.find(v => v.name === want) || list[0] || null; }
-function speak(text) {
-  if (!VOICE.on || !('speechSynthesis' in window) || !text) return;
-  const u = new SpeechSynthesisUtterance(speakable(text)); u.rate = 0.92; u.pitch = 1; u.lang = 'en-US';
-  const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; }
-  speechSynthesis.cancel(); speechSynthesis.speak(u);
-}
-// the voice only speaks after a game: the summary, then the explanation of each mistake as you step through the replay
-function voiceAfter() {
-  if (!VOICE.on) return;
-  const c = $('coach'); let text = '';
-  if (S.mode === 'review') {
-    const it = RV.byN && RV.byN.get(S.moves.length);
-    if (it && !['Best', 'Good'].includes(it.label)) text = `Move ${Math.ceil(S.moves.length / 2)}, you played ${it.san}. That was ${/^[AEIOU]/.test(it.label) ? 'an' : 'a'} ${it.label.toLowerCase()}. ${it.why ? it.why + ' ' : ''}${it.bestSan ? `Better was ${it.bestSan}.` : ''}`;
-  }
-  const key = S.mode + '|' + S.moves.length + '|' + text;
-  if (!text || key === VOICE.last) return;
-  VOICE.last = key; speak(text);
-}
-function speakSummary(r) {
-  if (!VOICE.on || !r) return;
-  const c = r.counts || {}, bad = (c.Mistake || 0) + (c.Blunder || 0) + (c['Missed mate'] || 0);
-  speak(`${r.result ? r.result + '. ' : ''}Your accuracy was ${r.accuracy} percent. ${bad ? `You made ${c.Blunder || 0} blunder${c.Blunder === 1 ? '' : 's'} and ${(c.Mistake || 0) + (c['Missed mate'] || 0)} other mistake${(c.Mistake || 0) + (c['Missed mate'] || 0) === 1 ? '' : 's'}. Step through the replay and I\u2019ll explain each one.` : 'No serious mistakes. Well played.'}`);
-}
-function voiceButton() {
-  const b = $('voice'); if (!b) return; b.setAttribute('aria-pressed', String(VOICE.on)); b.textContent = VOICE.on ? '\u{1F50A} Voice on' : '\u{1F507} Voice';
-  const row = $('voicerow'); if (row) row.hidden = !VOICE.on;
-  const sel = $('voicepick');
-  if (sel && VOICE.on) { const list = voiceList(), cur = pickVoice(); sel.innerHTML = list.slice(0, 12).map(v => `<option value="${esc(v.name)}"${cur && v.name === cur.name ? ' selected' : ''}>${esc(v.name.replace(/^(Microsoft|Google)\s+/, '').replace(/\s*-\s*English.*$/, ''))}</option>`).join('') || '<option>Default voice</option>'; }
-}
-$('voice')?.addEventListener('click', () => {
-  VOICE.on = !VOICE.on; localStorage.setItem('cc-voice', VOICE.on ? 'on' : 'off'); voiceButton();
-  if (VOICE.on) { VOICE.last = ''; speak('Coach voice is on. After each game I\u2019ll talk you through your mistakes.'); } else if ('speechSynthesis' in window) speechSynthesis.cancel();
-});
-$('voicepick')?.addEventListener('change', e => { localStorage.setItem('cc-voice-name', e.target.value); speak('This is how I sound.'); });
-if ('speechSynthesis' in window) speechSynthesis.addEventListener?.('voiceschanged', voiceButton);
-if (!('speechSynthesis' in window) && $('voice')) $('voice').hidden = true;
-voiceButton();
 
 // ================= opening trainer =================
 const OPENINGS = [
