@@ -2,6 +2,7 @@
 // When you publish a change: bump VERSION in sw.js, and put a line about it in NOTES below.
 (function () {
   const NOTES = {
+    'chess-coach-v32': 'Uploaded and pasted screenshots are read much more accurately, especially with Chess.com pieces, and faster.',
     'chess-coach-v31': 'The game history tabs now fit neatly, with a shorter \u201cOnline\u201d tab for Chess.com and Lichess games.',
     'chess-coach-v30': 'The computer never misses a quick checkmate now, and the coach learns how people finish games, including short screen-shared games that end in mate.',
     'chess-coach-v29': 'Games you import from Chess.com or Lichess now count toward your profile accuracy and rating, and have their own tab in your game history.',

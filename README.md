@@ -184,6 +184,7 @@ GitHub Pages updates the live site about a minute after each push. Bump `VERSION
 | `css/style.css` | Styles |
 | `js/engine.js` | Chess rules and search engine (alpha-beta, runs in a Web Worker) |
 | `js/vision.js` | Finds the board in an image and recognises pieces |
+| `js/vision-live.js` | The board reader screen sharing uses |
 | `js/app.js` | Board, coach, drills, screenshot, live screen and game review |
 | `js/account.js` | Log in, sign up and syncing progress (Firebase) |
 | `js/history.js` | Game history rules (6-month cleanup, starred games), streaks and profile pictures |

@@ -1,7 +1,8 @@
 {
 // ================= setup =================
 const E = ChessEngine();
-const V = BoardVision(TEMPLATES);
+const V = BoardVision(TEMPLATES);              // uploaded and pasted screenshots
+const LV = LiveBoardVision(LIVE_TEMPLATES);    // screen sharing
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const PIECE_KEY = p => (p >> 3 ? 'b' : 'w') + ' ' + ' PNBRQK'[p & 7];
@@ -923,15 +924,17 @@ async function handleShot(file, mode) {
 function teach() {
   const r = V.calibrate(shot, shotBox);
   if (!r.ok) { shotMsg(r.msg, true); return; }
-  try { localStorage.setItem('cc-cal', JSON.stringify(V.exportCal())); } catch (e) {}
+  LV.calibrate(shot, shotBox);
+  try { localStorage.setItem('cc-cal', JSON.stringify(LV.exportCal())); localStorage.setItem('cc-cal2', JSON.stringify(V.exportCal())); } catch (e) {}
   window.CCAccount?.changed();
   shotMsg('Learned your board style. Now upload a screenshot of your game.');
   renderCal();
 }
 function renderCal() { $('calstate').textContent = V.isCalibrated() ? 'Board style learned. Readings use your site\u2019s pieces.' : 'Not taught yet: it uses common piece styles.'; $('calclear').hidden = !V.isCalibrated(); }
-$('calclear').addEventListener('click', () => { V.importCal(null); try { localStorage.removeItem('cc-cal'); } catch (e) {} renderCal(); });
+$('calclear').addEventListener('click', () => { V.importCal(null); LV.importCal(null); try { localStorage.removeItem('cc-cal'); localStorage.removeItem('cc-cal2'); } catch (e) {} renderCal(); });
 function readShot() {
   const r = V.read(shot, shotBox);
+  if (r.learned) LV.calibrate(shot, shotBox);
   let board = r.board.map(p => p ? (p.color === 'w' ? 0 : 8) | ' PNBRQK'.indexOf(p.type) : 0);
   if (r.flipped) board = board.reverse();
   editing = { board, palette: 0 };
@@ -1066,7 +1069,7 @@ function liveTick() {
   try {
     if (!live.box) {
       const c = frameCanvas(); if (!c) return;
-      const b = V.detect(c);
+      const b = LV.detect(c);
       if (!b) { liveMsg('Can\u2019t see a chessboard yet. Share the window or tab that shows your game, with the whole board visible.', true); return; }
       live.box = b; live.thumb = null; live.applied = '';
     }
@@ -1079,7 +1082,7 @@ function liveTick() {
     live.moveSince = 0;
     if (!first && !live.dirty && now - live.lastRead < 4000) return; // nothing new (re-check every few seconds anyway)
     live.dirty = false; live.lastRead = now;
-    const r = V.read(live.video, live.box);
+    const r = LV.read(live.video, live.box);
     let board = r.board.map(p => p ? (p.color === 'w' ? 0 : 8) | ' PNBRQK'.indexOf(p.type) : 0);
     const kings = r.plausible && board.filter(x => x === 6).length === 1 && board.filter(x => x === 14).length === 1;
     if (!kings) { live.dirty = true; if (!r.plausible || ++live.bad >= 3) { live.box = null; live.bad = 0; } liveMsg('Board is partly hidden or moving. Keep the whole board visible.', true); return; }
@@ -2201,7 +2204,7 @@ function startBot(name, colour = 0) {
 
 // ================= boot =================
 function start(d) {
-  try { const c = JSON.parse(localStorage.getItem('cc-cal') || 'null'); if (c) V.importCal(c); } catch (e) {}
+  try { const c = JSON.parse(localStorage.getItem('cc-cal') || 'null'); if (c) LV.importCal(c); const c2 = JSON.parse(localStorage.getItem('cc-cal2') || 'null') || c; if (c2) V.importCal(c2); } catch (e) {}
   restore(d && d.start ? d : null);
   spawn();
   $('level').value = S.level; $('hints').checked = S.hints;
@@ -2224,5 +2227,5 @@ function openReplayFromHash() {
 }
 openReplayFromHash(); addEventListener('hashchange', openReplayFromHash);
 addEventListener('cc-synced', () => { if (/^#replay=/.test(location.hash)) openReplayFromHash(); });
-window.__cc = { newGame, watchStart, watchUpdate, get watchId() { return S.mode === 'watch' ? WT.id : null; }, startBot, botProfile, botAbout, renderPuzzleLists, dailyPuzzle, startPuzzle, get PZ() { return PZ; }, quietGame, tcGet, openOnline, onlineUpdate, get onlineId() { return S.mode === 'online' ? ON.id : null; }, applyLiveBoard, live, S, E, V, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
+window.__cc = { newGame, watchStart, watchUpdate, get watchId() { return S.mode === 'watch' ? WT.id : null; }, startBot, botProfile, botAbout, renderPuzzleLists, dailyPuzzle, startPuzzle, get PZ() { return PZ; }, quietGame, tcGet, openOnline, onlineUpdate, get onlineId() { return S.mode === 'online' ? ON.id : null; }, applyLiveBoard, live, S, E, V, LV, get pos() { return pos; }, cache, handleShot, startDrill, startDemo };
 }

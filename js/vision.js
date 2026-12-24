@@ -43,11 +43,27 @@ function BoardVision(TEMPLATE_SETS) {
       dev /= 64;
       return (sep - 2 * dev) / (sep + 10);
     }
+    // cheap first look on 16 spread-out squares: throws out most places that can't be a board, so few need the full check
+    const QK = [0, 2, 5, 7], qv = new Float32Array(16);
+    function maybe(bx, by, s) {
+      const q = s / 8, p = Math.max(1, q * 0.12), e = Math.max(0.5, q * 0.08), S = I[0];
+      let a = 0, b = 0;
+      for (let k = 0; k < 16; k++) {
+        const i = QK[k >> 2], j = QK[k & 3], xa = bx + j * q + e, xb = bx + j * q + q - e - p, ya = by + i * q + e, yb = by + i * q + q - e - p;
+        const v0 = rect(S, xa, ya, xa + p, ya + p), v1 = rect(S, xb, ya, xb + p, ya + p), v2 = rect(S, xa, yb, xa + p, yb + p), v3 = rect(S, xb, yb, xb + p, yb + p);
+        const v = qv[k] = (v0 + v1 + v2 + v3 - Math.max(v0, v1, v2, v3) - Math.min(v0, v1, v2, v3)) / 2;
+        if ((i + j) & 1) b += v; else a += v;
+      }
+      a /= 8; b /= 8; const sep = Math.abs(a - b); if (sep < 6) return false;
+      let dev = 0; for (let k = 0; k < 16; k++) dev += Math.min(sep, Math.abs(qv[k] - ((QK[k >> 2] + QK[k & 3]) & 1 ? b : a)));
+      return sep - 2 * dev / 16 > -0.1 * sep;
+    }
     const md = Math.min(w, h), bonus = s => 1 + 0.15 * s / md;
     let cands = [];
     for (let s = md; s >= md * 0.2; s *= 0.96) {
       const st = Math.max(1.5, s / 36);
       for (let by = 0; by + s <= h; by += st) for (let bx = 0; bx + s <= w; bx += st) {
+        if (!maybe(bx, by, s)) continue;
         const v = score(bx, by, s, 1) * bonus(s);
         if (v > 0.1) cands.push({ v, bx, by, s });
       }
@@ -70,6 +86,7 @@ function BoardVision(TEMPLATE_SETS) {
         }
       }
       if (r.v > best.v) best = r;
+      if (best.v > 0.95) break; // a clean board: no need to polish the other candidates
     }
     if (best.v <= 0.15) return null;
     const box = { x: best.bx / sc, y: best.by / sc, size: best.s / sc, confidence: best.v };
@@ -156,13 +173,13 @@ function BoardVision(TEMPLATE_SETS) {
   function grayDist(a, b) { let s = 0, n = 0; for (let i = 0; i < 256; i++) if (a[i] < 255 && b[i] < 255) { s += Math.abs(a[i] - b[i]); n++; } return n >= 20 ? s / n : 999; }
   function sim(a, b) { let mn = 0, mx = 0; for (let i = 0; i < a.length; i++) { const p = a[i], q = b[i]; if (p < q) { mn += p; mx += q; } else { mn += q; mx += p; } } return mx ? mn / mx : 0; }
   function tscore(f, T) { return 0.3 * sim(f.sq, T.sq) + 0.7 * sim(f.bb, T.bb) - 1.2 * Math.abs(f.rh - T.rh) - 0.6 * Math.abs(f.rw - T.rw); }
-  function relSizes(list) { const m = Math.max(...list.map(f => f.hRatio)) || 1; for (const f of list) { f.rh = f.hRatio / m; f.rw = f.wRatio / m; } }
+  function relSizes(list) { const m = Math.max(...list.map(f => f.hRatio)) || 1; for (const f of list) { f.rh = f.hRatio / m; f.rw = f.wRatio / m; } return m; }
 
   function decode(b64) {
     // templates are stored at 32x32; scale up to G
     const bin = atob(b64), m = new Uint8Array(G * G), k = G / 32;
     for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) { const i = ((y / k) | 0) * 32 + ((x / k) | 0); m[y * G + x] = (bin.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1; }
-    return m;
+    return fillHoles(m);
   }
   const defaults = [];
   for (const set of TEMPLATE_SETS || []) {
@@ -173,7 +190,7 @@ function BoardVision(TEMPLATE_SETS) {
       if (gb) { const bin = atob(gb); f.gray = new Uint8Array(256); for (let i = 0; i < 256; i++) f.gray[i] = bin.charCodeAt(i); }
       one.push(f);
     }
-    relSizes(one); defaults.push(...one);
+    relSizes(one); defaults.push(one);
   }
   let calibrated = null;
 
@@ -183,22 +200,58 @@ function BoardVision(TEMPLATE_SETS) {
     x.drawImage(src, box.x, box.y, box.size, box.size, 0, 0, G * 8, G * 8);
     return x.getImageData(0, 0, G * 8, G * 8).data;
   }
-  function squareInfo(d, i, j) {
+  // a square's own colour: the middle value all the way round its rim, so labels in one or two corners don't count
+  function squareBg(d, i, j) {
+    const W = G * 8, X = j * G, Y = i * G, v = [[], [], []];
+    for (let t = 3; t < G - 3; t++) for (const m of [3, 4]) for (const [x, y] of [[t, m], [t, G - 1 - m], [m, t], [G - 1 - m, t]]) {
+      const o = ((Y + y) * W + X + x) * 4; for (let ch = 0; ch < 3; ch++) v[ch].push(d[o + ch]);
+    }
+    return v.map(a => { a.sort((p, q) => p - q); return a[a.length >> 1]; });
+  }
+  // fill closed outlines: a white piece on a near-white square only shows its outline
+  function fillHoles(mask) {
+    const out = new Uint8Array(G * G), st = [];
+    const go = k => { if (!mask[k] && !out[k]) { out[k] = 1; st.push(k); } };
+    for (let t = 0; t < G; t++) { go(t); go((G - 1) * G + t); go(t * G); go(t * G + G - 1); }
+    while (st.length) { const k = st.pop(), x = k % G; if (x) go(k - 1); if (x < G - 1) go(k + 1); if (k >= G) go(k - G); if (k < G * (G - 1)) go(k + G); }
+    for (let k = 0; k < G * G; k++) if (!out[k]) mask[k] = 1;
+    return mask;
+  }
+  // the board's two square colours: [colour of the top-left square's kind, the other kind]
+  function boardColours(d) {
+    const v = [[[], [], []], [[], [], []]];
+    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { const b = squareBg(d, i, j); for (let ch = 0; ch < 3; ch++) v[(i + j) & 1][ch].push(b[ch]); }
+    return v.map(k => k.map(a => { a.sort((x, y) => x - y); return (a[15] + a[16]) / 2; }));
+  }
+  // Coordinate labels (a-h, 1-8) are printed on the edge squares in the other square colour, and can touch the piece:
+  // the "c" under a bishop on c1 made its base look wider, so it read as another piece. Rub the label out of the mask.
+  function rubLabels(d, i, j, mask, other) {
+    if (i !== 0 && i !== 7 && j !== 0 && j !== 7) return 0;
+    const W = G * 8, hit = [];
+    for (let y = 1; y < G - 1; y++) {
+      if (y >= G * 0.36 && y < G * 0.64) continue;
+      for (let x = 1; x < G - 1; x++) {
+        if ((x >= G * 0.3 && x < G * 0.7) || !mask[y * G + x]) continue;
+        const o = ((i * G + y) * W + j * G + x) * 4;
+        if (Math.hypot(d[o] - other[0], d[o + 1] - other[1], d[o + 2] - other[2]) < 26) hit.push(y * G + x);
+      }
+    }
+    if (hit.length < 6) return 0;
+    for (const k of hit) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) mask[k + dy * G + dx] = 0;
+    return hit.length;
+  }
+  function squareInfo(d, i, j, other) {
     const W = G * 8, X = j * G, Y = i * G;
     const px = (x, y) => (((Y + y) * W) + X + x) * 4;
-    // background from the four corners
-    const bg = [0, 0, 0];
-    for (let ch = 0; ch < 3; ch++) {
-      const v = [];
-      for (const [cx, cy] of [[4, 4], [G - 9, 4], [4, G - 9], [G - 9, G - 9]]) { let s = 0; for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) s += d[px(cx + x, cy + y) + ch]; v.push(s / 25); }
-      v.sort((a, b) => a - b); bg[ch] = (v[1] + v[2]) / 2;
-    }
+    const bg = squareBg(d, i, j);
     const mask = new Uint8Array(G * G), lum = new Float32Array(G * G);
     for (let y = 1; y < G - 1; y++) for (let x = 1; x < G - 1; x++) {
       const o = px(x, y), r = d[o], g = d[o + 1], b = d[o + 2];
       lum[y * G + x] = 0.299 * r + 0.587 * g + 0.114 * b;
       if (Math.hypot(r - bg[0], g - bg[1], b - bg[2]) > 34) mask[y * G + x] = 1;
     }
+    const rubbed = other ? rubLabels(d, i, j, mask, other) : 0;
+    fillHoles(mask);
     // keep only big connected blobs (drops coordinate letters and specks)
     const lab = new Int16Array(G * G), sizes = [0];
     for (let i = 0; i < G * G; i++) {
@@ -240,50 +293,66 @@ function BoardVision(TEMPLATE_SETS) {
         if (x > 2 && y > 2 && x < G - 3 && y < G - 3 && mask[i - 2] && mask[i + 2] && mask[i - 2 * G] && mask[i + 2 * G] && mask[i - 1] && mask[i + 1] && mask[i - G] && mask[i + G]) inner.push(lum[i]);
       }
       const src = inner.length >= 30 ? inner : lums;
-      src.sort((a, b) => a - b); tone = src[src.length >> 1];
+      src.sort((a, b) => a - b); tone = src[Math.floor(src.length * 0.65)];
     }
     const color = '';
-    return { occupied, color, tone, mask, bg, gray: occupied ? grayMap(mask, lum) : null };
+    return { occupied, color, tone, mask, bg, rubbed, gray: occupied ? grayMap(mask, lum) : null };
   }
 
   // split pieces into light and dark by their tone (2-means)
   function assignColours(infos) {
-    const occ = infos.filter(s => s.occupied); if (!occ.length) return;
+    const occ = infos.filter(s => s.occupied); if (!occ.length) return false;
     const t = occ.map(s => s.tone);
     let a = Math.min(...t), b = Math.max(...t);
-    if (b - a < 60) { const th = 128; occ.forEach(s => s.color = s.tone > th ? 'w' : 'b'); return; }
+    if (b - a < 60) { const th = 128; occ.forEach(s => s.color = s.tone > th ? 'w' : 'b'); return false; }
     for (let it = 0; it < 10; it++) {
       const A = t.filter(v => Math.abs(v - a) <= Math.abs(v - b)), Bc = t.filter(v => Math.abs(v - a) > Math.abs(v - b));
       if (A.length) a = A.reduce((x, y) => x + y, 0) / A.length; if (Bc.length) b = Bc.reduce((x, y) => x + y, 0) / Bc.length;
     }
     const th = (a + b) / 2; occ.forEach(s => s.color = s.tone > th ? 'w' : 'b');
+    // true when the two sides' tones are far apart and no piece sits in between
+    return b - a > 90 && t.every(v => Math.abs(v - th) > (b - a) * 0.25);
   }
   function read(src, box, noAuto) {
-    const d = sample(src, box), cells = [], infos = [];
-    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { const s = squareInfo(d, i, j); s.f = s.occupied ? features(s.mask) : null; infos.push(s); }
+    const d = sample(src, box), cells = [], infos = [], cols = boardColours(d);
+    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
+      const other = cols[(i + j + 1) & 1], s = squareInfo(d, i, j, other);
+      s.f = s.occupied ? features(s.mask) : null;
+      // on boards whose light squares match the white pieces, rubbing can nibble the piece: score the untouched shape too
+      if (s.f && s.rubbed) { const raw = squareInfo(d, i, j); if (raw.occupied) s.raw = features(raw.mask); }
+      infos.push(s);
+    }
     // a board that is exactly the starting setup teaches the piece style automatically
     if (!noAuto && infos.every((s, k) => s.occupied === ((k >> 3) <= 1 || (k >> 3) >= 6))) {
       const r = calibrate(src, box); if (r.ok) { const out = read(src, box, true); out.learned = true; return out; }
     }
-    relSizes(infos.filter(s => s.f).map(s => s.f));
-    assignColours(infos);
+    const top = relSizes(infos.filter(s => s.f).map(s => s.f));
+    for (const s of infos) if (s.raw) { s.raw.rh = s.raw.hRatio / top; s.raw.rw = s.raw.wRatio / top; }
+    const clear = assignColours(infos);
+    // every piece on a board comes from the same set, so read them all with the set that fits the whole board best
+    const match = (s, T) => s.raw ? Math.max(tscore(s.f, T), tscore(s.raw, T)) : tscore(s.f, T);
+    // (a style learned from one site is only a candidate: it must not decide what the pieces on another site are)
+    let pool = defaults[0], bestFit = -1e9;
+    for (const set of calibrated ? [calibrated, ...defaults] : defaults) {
+      let fit = 0; for (const s of infos) if (s.f) fit += Math.max(...set.map(T => match(s, T)));
+      if (fit > bestFit) { bestFit = fit; pool = set; }
+    }
     for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
       const s = infos[i * 8 + j];
       if (!s.occupied) { cells.push(null); continue; }
       const f = s.f;
       const scores = {};
       for (const t of TYPES) scores[t] = -9;
-      const pool = calibrated || defaults;
-      for (const T of pool) { const v = tscore(f, T); if (v > scores[T.t]) scores[T.t] = v; }
+      for (const T of pool) { const v = match(s, T); if (v > scores[T.t]) scores[T.t] = v; }
       // colour: compare the inside shading with white and black versions of the likely piece types
-      const top = Object.keys(scores).sort((a, b) => scores[b] - scores[a]).slice(0, 2);
+      const best2 = Object.keys(scores).sort((a, b) => scores[b] - scores[a]).slice(0, 2);
       const dist = { w: 999, b: 999 };
-      for (const T of pool) if (T.gray && top.includes(T.t)) { const v = grayDist(s.gray, T.gray); if (v < dist[T.c]) dist[T.c] = v; }
-      if (dist.w < 999 || dist.b < 999) s.color = dist.w <= dist.b ? 'w' : 'b';
+      for (const T of pool) if (T.gray && best2.includes(T.t)) { const v = grayDist(s.gray, T.gray); if (v < dist[T.c]) dist[T.c] = v; }
+      if (!clear && (dist.w < 999 || dist.b < 999)) s.color = dist.w <= dist.b ? 'w' : 'b';
       cells.push({ color: s.color, scores, row: i });
     }
     // orientation: first from the board's own coordinate labels (1 vs 8, a vs h), then from where the white pieces stand
-    const labels = labelOrientation(d, infos);
+    const labels = labelOrientation(d, infos, cols);
     let wb = 0, wt = 0;
     cells.forEach((c, k) => { if (c && c.color === 'w') { if ((k >> 3) >= 4) wb++; else wt++; } });
     const flipped = labels !== 0 ? labels < 0 : wt > wb;
@@ -337,7 +406,7 @@ function BoardVision(TEMPLATE_SETS) {
 
   // ---------- coordinate labels ----------
   // ink bounding box of a small label in one corner of a square (pixels that aren't the square colour or the piece)
-  function glyph(d, infos, i, j, corner) {
+  function glyph(d, infos, i, j, corner, other) {
     const W = G * 8, X = j * G, Y = i * G, s = infos[i * 8 + j], bg = s.bg;
     const xr = corner & 1 ? [Math.round(G * 0.64), G - 1] : [1, Math.round(G * 0.36)];
     const yr = corner & 2 ? [Math.round(G * 0.6), G - 1] : [1, Math.round(G * 0.4)];
@@ -345,28 +414,40 @@ function BoardVision(TEMPLATE_SETS) {
     for (let y = yr[0]; y < yr[1]; y++) for (let x = xr[0]; x < xr[1]; x++) {
       if (s.occupied && s.mask[y * G + x]) continue;
       const o = ((Y + y) * W + X + x) * 4;
-      if (Math.hypot(d[o] - bg[0], d[o + 1] - bg[1], d[o + 2] - bg[2]) < 45) continue;
+      const away = Math.hypot(d[o] - bg[0], d[o + 1] - bg[1], d[o + 2] - bg[2]);
+      if (away < 45) continue;
+      // labels are printed in the other square colour; anything else here is the edge of a piece
+      if (other && Math.hypot(d[o] - other[0], d[o + 1] - other[1], d[o + 2] - other[2]) > away) continue;
       n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
     if (n < 6) return null;
     const w = x1 - x0 + 1, h = y1 - y0 + 1;
-    if (h < 4 || h > G * 0.38 || w > G * 0.34) return null;
+    if (h < 4 || h > G * 0.3 || w > G * 0.24) return null;
+    // a label is a compact letter clear of the piece: thin slivers and shapes cut off by the search box are piece edges
+    if (n < w * h * 0.28 || (corner & 1 ? x0 === xr[0] : x1 === xr[1] - 1) || (corner & 2 ? y0 === yr[0] : y1 === yr[1] - 1)) return null;
     return { w, h, n };
   }
   // +1 = white at the bottom, -1 = black at the bottom, 0 = can't tell
-  function labelOrientation(d, infos) {
+  function labelOrientation(d, infos, cols) {
+    const vote = labelVote(d, infos, cols);
+    return vote || labelVote(d, infos, null); // some sites print labels in a colour of their own
+  }
+  function labelVote(d, infos, cols) {
+    const glyphAt = (i, j, c) => glyph(d, infos, i, j, c, cols && cols[(i + j + 1) & 1]);
     let vote = 0;
     for (let c = 0; c < 4; c++) {
       // ranks: the same corner of the top and bottom square in an edge column holds "8" and "1"; "1" is the narrow one
       for (const j of [0, 7]) {
-        const top = glyph(d, infos, 0, j, c), bot = glyph(d, infos, 7, j, c);
+        const top = glyphAt(0, j, c), bot = glyphAt(7, j, c);
         if (!top || !bot || Math.abs(top.h - bot.h) > Math.max(top.h, bot.h) * 0.3) continue;
-        if (bot.w < top.w * 0.75) vote += 1; else if (top.w < bot.w * 0.75) vote -= 1;
+        if (Math.max(top.n, bot.n) > Math.min(top.n, bot.n) * 3) continue;
+        // "1" also takes clearly less ink than "8", in every font: the most reliable sign, so it counts double
+        if (bot.w < top.w * 0.75 || bot.n < top.n * 0.8) vote += 2; else if (top.w < bot.w * 0.75 || top.n < bot.n * 0.8) vote -= 2;
       }
       // files: the same corner of the left and right square in an edge row holds "a" and "h"; "h" is the taller one
       for (const i of [0, 7]) {
-        const l = glyph(d, infos, i, 0, c), r = glyph(d, infos, i, 7, c);
-        if (!l || !r) continue;
+        const l = glyphAt(i, 0, c), r = glyphAt(i, 7, c);
+        if (!l || !r || Math.max(l.h, r.h) > Math.min(l.h, r.h) * 1.5) continue;
         if (l.h < r.h * 0.85) vote += 1; else if (r.h < l.h * 0.85) vote -= 1;
       }
     }
@@ -378,7 +459,7 @@ function BoardVision(TEMPLATE_SETS) {
     const d = sample(src, box);
     const start = ['rnbqkbnr', 'pppppppp', '', '', '', '', 'PPPPPPPP', 'RNBQKBNR'];
     // figure out orientation from colours of row 0
-    const infos = []; for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) infos.push(squareInfo(d, i, j));
+    const cols = boardColours(d), infos = []; for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) infos.push(squareInfo(d, i, j, cols[(i + j + 1) & 1]));
     const avg = rows => { let t = 0, n = 0; for (const r of rows) for (let j = 0; j < 8; j++) { const s = infos[r * 8 + j]; if (s.occupied) { t += s.tone; n++; } } return n ? t / n : 0; };
     const flipped = avg([0, 1]) > avg([6, 7]);
     const acc = {}, out = [];
